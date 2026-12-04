@@ -7,6 +7,7 @@ import {
   Flag, 
   Package, 
   ArrowsLeftRight, 
+  ArrowsDownUp,
   CalendarBlank, 
   Circle, 
   SignOut 
@@ -24,14 +25,14 @@ export default function SidebarLayout({ title, links }) {
     navigate('/');
   };
 
-  // Sekarang me-return langsung komponen React dari Phosphor Icons
   const getIconForLabel = (label) => {
     const l = label.toLowerCase();
     if (l.includes('profile')) return User;
-    if (l.includes('event')) return Flag;
-    if (l.includes('race')) return Package;
-    if (l.includes('category')) return ArrowsLeftRight;
-    if (l.includes('calendar') || l.includes('events')) return CalendarBlank;
+    if (l.includes('my event') || l.includes('my race')) return Flag;
+    if (l.includes('event') || l.includes('calendar')) return CalendarBlank;
+    if (l.includes('transfer') || l.includes('bib')) return ArrowsLeftRight;
+    if (l.includes('upgrade') || l.includes('downgrade') || l.includes('category')) return ArrowsDownUp;
+    if (l.includes('kit')) return Package;
     return Circle; // Fallback icon
   };
 
