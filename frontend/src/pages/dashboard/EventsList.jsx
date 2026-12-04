@@ -307,7 +307,7 @@ export default function EventsList() {
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                       <Link
-                        to={`/events/${id}`}
+                        to={`/dashboard/events/${id}`}
                         className="text-sm font-bold text-[#183626] hover:underline whitespace-nowrap"
                       >
                         View details
@@ -315,7 +315,7 @@ export default function EventsList() {
 
                       {state === 'open' || state === 'spots_left' ? (
                         <Link
-                          to={`/events/${id}#categories`}
+                          to={`/dashboard/events/${id}#categories`}
                           className="bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition whitespace-nowrap"
                         >
                           Register

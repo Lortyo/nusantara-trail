@@ -45,68 +45,132 @@ export default function EntryList() {
     };
   }, [id, page, categoryId]);
 
-  return (
-    <div>
-      <Link to={`/events/${id}`} className="text-sm font-medium text-green-800 hover:underline">
-        Back to event
-      </Link>
-      <h1 className="mt-2 text-2xl font-extrabold text-stone-900">Entry list</h1>
-      <p className="text-sm text-stone-600">{eventName}</p>
+  const totalEntries = meta?.total ?? rows.length;
 
-      <div className="mt-4 max-w-xs">
-        <select
-          aria-label="Filter by category"
-          className={inputClass}
-          value={categoryId}
-          onChange={(e) => {
-            setCategoryId(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All categories</option>
-          {categories.map((c) => (
-            <option key={getId(c)} value={getId(c)}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+  return (
+    <div className="mx-auto max-w-5xl pb-8 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
+        <div>
+          <p className="text-orange-500 text-[11px] font-bold uppercase mb-1 tracking-wider">
+            Registered Runners
+          </p>
+          <h2 className="text-3xl font-bold text-gray-900">Entry list</h2>
+          <p className="text-sm text-gray-500 mt-1">
+            {eventName || 'Confirmed race participants and BIB assignments.'}
+          </p>
+        </div>
+        <span className="bg-white px-4 py-2 rounded-full shadow-sm text-sm font-semibold flex items-center gap-2 border border-gray-200 self-start sm:self-auto">
+          <span className="w-2 h-2 bg-green-500 rounded-full" /> Nusantara Trail Series
+        </span>
       </div>
 
+      {/* Filter & Navigation Card */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="w-full sm:max-w-xs">
+            <label
+              htmlFor="entry-category"
+              className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-gray-400"
+            >
+              Filter by category
+            </label>
+            <select
+              id="entry-category"
+              aria-label="Filter by category"
+              className={inputClass}
+              value={categoryId}
+              onChange={(e) => {
+                setCategoryId(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={getId(c)} value={getId(c)}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-3 self-start sm:self-end">
+            <span className="bg-[#e4f5e8] text-[#2e7d32] text-[10px] font-bold px-3 py-1.5 rounded-full uppercase tracking-wide">
+              {totalEntries} Entries
+            </span>
+            <Link
+              to={`/dashboard/events/${id}`}
+              className="rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 px-3.5 py-2 text-xs font-bold text-gray-700 transition"
+            >
+              ← Back to event
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* Error Alert */}
       {error && (
-        <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
           {error}
         </div>
       )}
 
+      {/* Table Card */}
       {loading ? (
-        <Spinner />
+        <div className="py-10">
+          <Spinner />
+        </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-stone-200 bg-white">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-stone-100 text-xs uppercase text-stone-600">
-              <tr>
-                <th className="px-4 py-3">BIB</th>
-                <th className="px-4 py-3">Name on BIB</th>
-                <th className="px-4 py-3">Category</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.bibNumber} className="border-t border-stone-100">
-                  <td className="px-4 py-2 font-mono font-semibold">{r.bibNumber}</td>
-                  <td className="px-4 py-2">{r.bibName || '-'}</td>
-                  <td className="px-4 py-2">{r.category || '-'}</td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+            <h3 className="font-bold text-lg text-gray-900">Participants</h3>
+            <span className="text-xs text-gray-400">
+              Page {meta?.page ?? 1} of {meta?.last_page ?? 1}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-gray-50/80 border-b border-gray-100 text-[10px] font-bold uppercase tracking-wider text-gray-400">
                 <tr>
-                  <td colSpan={3} className="px-4 py-8 text-center text-stone-500">
-                    No participants yet.
-                  </td>
+                  <th className="px-6 py-3.5">BIB</th>
+                  <th className="px-6 py-3.5">Name on BIB</th>
+                  <th className="px-6 py-3.5">Category</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {rows.map((r) => (
+                  <tr key={r.bibNumber} className="hover:bg-gray-50/60 transition">
+                    <td className="px-6 py-3.5 font-mono font-bold text-[#183626]">
+                      #{r.bibNumber}
+                    </td>
+                    <td className="px-6 py-3.5 font-semibold text-gray-900">
+                      {r.bibName || '-'}
+                    </td>
+                    <td className="px-6 py-3.5">
+                      {r.category ? (
+                        <span className="bg-[#fde9de] text-[#b45309] text-[10px] font-bold px-3 py-1 rounded-full uppercase tracking-wide">
+                          {r.category}
+                        </span>
+                      ) : (
+                        <span className="text-gray-400">-</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="px-6 py-10 text-center text-sm text-gray-500">
+                      No participants yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

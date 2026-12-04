@@ -10,7 +10,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import { useAuthStore } from './stores/authStore';
 import EntryList from './pages/EntryList';
-import EventDetail from './pages/EventDetail';
+import EventDetail from './pages/dashboard/EventDetail';
 import EventsList from './pages/dashboard/EventsList';
 import Results from './pages/Results';
 import BibTransfer from './pages/dashboard/BibTransfer';
@@ -42,9 +42,9 @@ export default function App() {
 
         {/* Halaman publik */}
         <Route element={<PublicLayout />}>
-          <Route path="/events/:id" element={<EventDetail />} />
+          {/* <Route path="/events/:id" element={<EventDetail />} />
           <Route path="/events/:id/entry-list" element={<EntryList />} />
-          <Route path="/events/:id/results" element={<Results />} />
+          <Route path="/events/:id/results" element={<Results />} /> */}
 
           <Route element={<RequireAuth roles={['user']} />}>
             <Route path="/payment/:registrationId" element={<Payment />} />
@@ -56,6 +56,9 @@ export default function App() {
           <Route path="/dashboard" element={<DashboardLayout />}>
             <Route index element={<Navigate to="events" replace />} />
             <Route path="events" element={<EventsList />} />
+            <Route path="events/:id" element={<EventDetail />} />
+            <Route path="events/:id/entry-list" element={<EntryList />} />
+            <Route path="events/:id/results" element={<Results />} />
             <Route path="profile" element={<Profile />} />
             <Route path="my-events" element={<MyRace />} />
             <Route path="race-kits" element={<RaceKits />} />
