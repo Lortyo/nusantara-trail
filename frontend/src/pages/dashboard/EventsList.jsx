@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getErrorMessage } from '../../api/client';
 import { eventsAPI } from '../../api/events';
@@ -35,6 +35,23 @@ function getMinPrice(ev) {
   return prices.length > 0 ? Math.min(...prices) : null;
 }
 
+// Menyamakan state kartu dengan pilihan filter dropdown
+function matchesSelectedStatus(ev, selectedStatus) {
+  if (!selectedStatus) return true;
+  const state = eventState(ev);
+
+  if (selectedStatus === 'open') {
+    return state === 'open' || state === 'spots_left';
+  }
+  if (selectedStatus === 'closed') {
+    return state === 'closed' || state === 'waitlist' || state === 'opening_soon';
+  }
+  if (selectedStatus === 'finished') {
+    return state === 'finished' || ev.status === 'finished';
+  }
+  return state === selectedStatus;
+}
+
 export default function EventsList() {
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -46,7 +63,6 @@ export default function EventsList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Tunggu 400ms setelah berhenti mengetik sebelum memanggil API
   useEffect(() => {
     const t = setTimeout(() => {
       setQ(search.trim());
@@ -59,8 +75,15 @@ export default function EventsList() {
     let cancelled = false;
     setLoading(true);
     setError('');
+    // Jangan kirim status mentah ke backend jika status dihitung dari tanggal di frontend,
+    // atau ambil data lalu filter berdasarkan eventState(e) agar akurat
     eventsAPI
-      .list({ q: q || undefined, status: status || undefined, sort, page, limit: 9 })
+      .list({
+        q: q || undefined,
+        sort,
+        page: status ? 1 : page,
+        limit: status ? 100 : 9,
+      })
       .then((res) => {
         if (cancelled) return;
         setEvents(res.data);
@@ -73,12 +96,17 @@ export default function EventsList() {
     };
   }, [q, status, sort, page]);
 
-  const totalEvents = meta?.total ?? events.length;
-  const currentPage = meta?.page ?? page;
-  const lastPage = meta?.last_page ?? 1;
+  const filteredEvents = useMemo(
+    () => events.filter((ev) => matchesSelectedStatus(ev, status)),
+    [events, status]
+  );
+
+  const totalEvents = status ? filteredEvents.length : (meta?.total ?? filteredEvents.length);
+  const currentPage = status ? 1 : (meta?.page ?? page);
+  const lastPage = status ? 1 : (meta?.last_page ?? 1);
   const perPage = meta?.limit ?? 9;
-  const firstItem = events.length > 0 ? (currentPage - 1) * perPage + 1 : 0;
-  const lastItem = events.length > 0 ? firstItem + events.length - 1 : 0;
+  const firstItem = filteredEvents.length > 0 ? (currentPage - 1) * perPage + 1 : 0;
+  const lastItem = filteredEvents.length > 0 ? firstItem + filteredEvents.length - 1 : 0;
   const pageNumbers = Array.from({ length: Math.max(lastPage, 1) }, (_, i) => i + 1);
 
   return (
@@ -202,13 +230,13 @@ export default function EventsList() {
         <div className="py-12">
           <Spinner />
         </div>
-      ) : events.length === 0 && !error ? (
+      ) : filteredEvents.length === 0 && !error ? (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-10 text-gray-500 text-sm mt-6 text-center">
-          No upcoming events found.
+          No events found for this filter.
         </div>
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-7 mt-6">
-          {events.map((e) => {
+          {filteredEvents.map((e) => {
             const id = getId(e);
             const state = eventState(e) || 'open';
             const left = getSpotsLeft(e);
