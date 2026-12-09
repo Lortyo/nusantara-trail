@@ -12,9 +12,15 @@ print("Creating unique index on users.email...");
 db.users.createIndex({ "email": 1 }, { unique: true });
 print("✓ Done\n");
 
-// Registrations - Frequently queried by user_id and event_id
-print("Creating compound index on registrations (user_id, event_id)...");
-db.registrations.createIndex({ "user_id": 1, "event_id": 1 });
+// Registrations - Prevent duplicate active (pending/paid) registrations per user and event
+print("Creating partial unique index on registrations (user_id, event_id) for pending/paid...");
+db.registrations.createIndex(
+  { "user_id": 1, "event_id": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "status": { "$in": ["pending", "paid"] } }
+  }
+);
 print("✓ Done\n");
 
 // Registrations - For expired cleanup task
@@ -90,6 +96,24 @@ print("✓ Done\n");
 // Results - Lookup by registration_id
 print("Creating index on results.registration_id...");
 db.results.createIndex({ "registration_id": 1 });
+print("✓ Done\n");
+
+// BibTransfers - Only one pending ("requested") transfer per registration at a time
+print("Creating partial unique index on bib_transfers (registration_id) for requested...");
+db.bib_transfers.createIndex(
+  { "registration_id": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "status": "requested" }
+  }
+);
+print("✓ Done\n");
+
+// BibTransfers - Lookup by registration/status and outgoing/incoming transfers by user
+print("Creating indexes on bib_transfers...");
+db.bib_transfers.createIndex({ "registration_id": 1, "status": 1 });
+db.bib_transfers.createIndex({ "from_user_id": 1, "created_at": -1 });
+db.bib_transfers.createIndex({ "to_user_id": 1, "created_at": -1 });
 print("✓ Done\n");
 
 print("\n=== All indexes created successfully! ===\n");

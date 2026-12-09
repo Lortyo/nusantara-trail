@@ -33,7 +33,7 @@ export default function PublicLayout() {
       {isAuthenticated ? (
         <>
           <NavLink
-            to={isAdmin ? '/organizer/dashboard' : '/dashboard/my-race'}
+            to={isAdmin ? '/organizer/dashboard' : '/dashboard/my-events'}
             className={navLink}
             onClick={closeMenu}
           >

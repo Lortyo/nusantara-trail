@@ -75,15 +75,12 @@ class AdminCategoryController extends Controller
         $category = RaceCategory::findOrFail($id);
         $data = $this->payload($request, $request->validate($this->rules()));
 
-        $taken = $category->quota - $category->slotsAvailable;
-        if ($data['quota'] < $taken) {
+        $result = $category->updateWithQuota($data);
+        if (! $result['ok']) {
             return redirect()
                 ->route('admin.events.edit', ['id' => $category->event_id, 'tab' => 'categories'])
-                ->withErrors(['quota' => "Quota cannot be lower than the {$taken} runners already registered."]);
+                ->withErrors(['quota' => "Quota cannot be lower than the {$result['taken']} runners already registered."]);
         }
-
-        $data['slotsAvailable'] = $data['quota'] - $taken;
-        $category->update($data);
 
         return $this->done($category->event_id, 'Category updated.');
     }

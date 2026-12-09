@@ -96,7 +96,7 @@ export default function Payment() {
     try {
       await registrationsAPI.cancel(registrationId);
       toast.success('Reservation cancelled.');
-      navigate('/dashboard/my-race');
+      navigate('/dashboard/my-events');
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -120,7 +120,7 @@ export default function Payment() {
             <Link to="/dashboard/race-kits" className={buttonPrimary}>
               View race kit
             </Link>
-            <Link to="/dashboard/my-race" className={buttonSecondary}>
+            <Link to="/dashboard/my-events" className={buttonSecondary}>
               My race
             </Link>
           </div>
@@ -169,7 +169,7 @@ export default function Payment() {
           {processing && (
             <p className="mt-3 rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-800">
               We are still waiting for confirmation from the payment provider. Check{' '}
-              <Link to="/dashboard/my-race" className="font-semibold underline">
+              <Link to="/dashboard/my-events" className="font-semibold underline">
                 My race
               </Link>{' '}
               in a minute.

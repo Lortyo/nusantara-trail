@@ -44,6 +44,9 @@ class CategoryController extends Controller
 
     private function normalize(array $data): array
     {
+        if (isset($data['quota'])) {
+            $data['quota'] = (int) $data['quota'];
+        }
         if (isset($data['price'])) {
             $data['price'] = array_map('floatval', $data['price']);
         }
@@ -102,19 +105,20 @@ class CategoryController extends Controller
 
         $data = $this->normalize($validator->validated());
 
-        if (isset($data['price'])) {
-            $data['price'] = array_merge((array) $category->price, $data['price']);
-        }
-
-        if (isset($data['quota'])) {
-            $taken = $category->quota - $category->slotsAvailable;
-            if ($data['quota'] < $taken) {
+        if (array_key_exists('quota', $data)) {
+            $result = $category->updateWithQuota($data);
+            if (! $result['ok']) {
                 return response()->json([
                     'success' => false,
-                    'message' => "Kuota tidak boleh kurang dari {$taken} peserta yang sudah mendaftar",
+                    'message' => "Kuota tidak boleh kurang dari {$result['taken']} peserta yang sudah mendaftar",
                 ], 409);
             }
-            $data['slotsAvailable'] = $data['quota'] - $taken;
+
+            return response()->json(['success' => true, 'message' => 'Kategori diperbarui', 'data' => $result['category']]);
+        }
+
+        if (isset($data['price'])) {
+            $data['price'] = array_merge((array) $category->price, $data['price']);
         }
 
         $category->update($data);
