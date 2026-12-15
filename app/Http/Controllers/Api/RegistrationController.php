@@ -170,6 +170,7 @@ class RegistrationController extends Controller
         $allQuals = Qualification::where('user_id', $uid)->get();
         $quals = $allQuals->groupBy(fn ($q) => (string) $q->category_id)->map->first();
         $qualsByEvent = $allQuals->groupBy(fn ($q) => (string) $q->event_id);
+        
 
         $data = $regs->map(function ($r) use ($events, $cats, $tickets, $payments, $quals, $qualsByEvent) {
             $id = (string) $r->getKey();
@@ -177,7 +178,19 @@ class RegistrationController extends Controller
             $cat = $cats[(string) $r->category_id] ?? null;
             $ticket = $tickets[$id] ?? null;
             $payment = $payments[$id] ?? null;
+            $method = $payment?->paymentType
+                ?? $payment?->payment_type
+                ?? $payment?->paymentMethod
+                ?? $payment?->method
+                ?? $payment?->channel
+                ?? $r->paymentMethod
+                ?? ($payment ? 'Midtrans' : ($r->status === 'paid' ? 'Manual / Offline' : null));
             $qual = $quals[(string) $r->category_id] ?? null;
+            $catLabel = null;
+            if ($cat) {
+                $prefix = $this->km($cat->distanceKm) . 'K';
+                $catLabel = str_starts_with($cat->name, $prefix) ? $cat->name : "{$prefix} {$cat->name}";
+            }
 
             $needsQual = (bool) data_get($cat, 'qualification.required');
             $qualified = $needsQual
@@ -197,7 +210,7 @@ class RegistrationController extends Controller
                 'process'          => 'REGISTER',
                 'event'            => optional($events[$eid] ?? null)->name,
                 'event_id'         => $eid,
-                'category'         => $cat ? $this->km($cat->distanceKm) . 'K ' . $cat->name : null,
+                'category'         => $catLabel,
                 'jerseySize'       => $r->jerseySize,
                 'totalAmount'      => (int) $r->totalAmount,
                 'expiresAt'        => optional($r->expiresAt)->toIso8601String(),
@@ -209,7 +222,7 @@ class RegistrationController extends Controller
                 'checkedIn'        => (bool) $ticket?->checkedInAt,
                 'checkedInAt'      => optional($ticket?->checkedInAt)->toIso8601String(),
                 'invoiceNumber'    => $payment?->orderId ?? $payment?->order_id ?? null,
-                'paymentMethod'    => $payment?->paymentType ?? $payment?->payment_type ?? 'Midtrans',
+                'paymentMethod'    => $method,
                 'paidAt'           => optional($payment?->paidAt ?? $r->paidAt ?? $payment?->updated_at)->toIso8601String(),
                 'qrCode'           => $ticket?->qrToken ? $this->qrDataUri($ticket->qrToken) : null,
             ];
@@ -237,6 +250,13 @@ class RegistrationController extends Controller
             ->where('status', 'settlement')
             ->latest()
             ->first();
+        $method = $payment?->paymentType
+            ?? $payment?->payment_type
+            ?? $payment?->paymentMethod
+            ?? $payment?->method
+            ?? $payment?->channel
+            ?? $r->paymentMethod
+            ?? ($payment ? 'Midtrans' : ($rid->status === 'paid' ? 'Manual / Offline' : null));
         $qual = Qualification::where('user_id', (string) $reg->user_id)
             ->where('category_id', (string) $reg->category_id)
             ->first();
@@ -268,7 +288,7 @@ class RegistrationController extends Controller
                 'checkedIn'        => (bool) $ticket?->checkedInAt,
                 'checkedInAt'      => optional($ticket?->checkedInAt)->toIso8601String(),
                 'invoiceNumber'    => $payment?->orderId ?? $payment?->order_id ?? null,
-                'paymentMethod'    => $payment?->paymentType ?? $payment?->payment_type ?? 'Midtrans',
+                'paymentMethod'    => $method,
                 'paidAt'           => optional($payment?->paidAt ?? $reg->paidAt ?? $payment?->updated_at)->toIso8601String(),
                 'items'            => [
                     [

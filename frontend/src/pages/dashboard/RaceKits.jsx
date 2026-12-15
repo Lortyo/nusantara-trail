@@ -4,9 +4,36 @@ import { eventsAPI } from '../../api/events';
 import { registrationsAPI } from '../../api/registrations';
 import Spinner from '../../components/ui/Spinner';
 import { buttonPrimary } from '../../components/ui/styles';
-import { formatDate, formatDateTime } from '../../lib/format';
+import { formatDate, formatDateTime, rupiah } from '../../lib/format';
 
-function KitStatusBadge({ collected }) {
+function KitStatusBadge({ reg, collected }) {
+  const status = String(reg?.status ?? '').toLowerCase();
+  const isOverdue =
+    status === 'pending' && reg?.expiresAt && new Date(reg.expiresAt) < Date.now();
+  const effectiveStatus = isOverdue ? 'expired' : status;
+
+  if (effectiveStatus !== 'paid' && effectiveStatus !== 'completed') {
+    const labelMap = {
+      pending: 'Pending Payment',
+      expired: 'Expired',
+      cancelled: 'Cancelled',
+    };
+    const styleMap = {
+      pending: 'bg-amber-50 text-amber-700 border border-amber-200',
+      expired: 'bg-gray-100 text-gray-500',
+      cancelled: 'bg-gray-100 text-gray-500',
+    };
+    return (
+      <span
+        className={`${
+          styleMap[effectiveStatus] || 'bg-gray-100 text-gray-500'
+        } text-[10px] font-bold px-3 py-1.5 rounded-full uppercase tracking-wide`}
+      >
+        {labelMap[effectiveStatus] || effectiveStatus}
+      </span>
+    );
+  }
+
   return collected ? (
     <span className="bg-[#e4f5e8] text-[#2e7d32] text-[10px] font-bold px-3 py-1.5 rounded-full uppercase tracking-wide">
       Collected
@@ -28,11 +55,12 @@ export default function RaceKits() {
     (async () => {
       try {
         const res = await registrationsAPI.my();
-        const paid = res.data.filter((r) => r.status === 'paid');
+        const allRegs = res.data || [];
         const loaded = await Promise.all(
-          paid.map(async (r) => {
+          allRegs.map(async (r) => {
+            const isPaid = r.status === 'paid' || r.status === 'completed';
             const [cred, ev] = await Promise.allSettled([
-              registrationsAPI.credential(r.id),
+              isPaid ? registrationsAPI.credential(r.id) : Promise.resolve({ data: null }),
               eventsAPI.get(r.event_id),
             ]);
             return {
@@ -53,6 +81,9 @@ export default function RaceKits() {
   }, []);
 
   if (loading) return <Spinner />;
+
+  const isSelectedPaid =
+    selectedKit?.reg?.status === 'paid' || selectedKit?.reg?.status === 'completed';
 
   return (
     <div className="mx-auto max-w-5xl pb-6">
@@ -75,7 +106,7 @@ export default function RaceKits() {
       {/* Empty State */}
       {kits.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-sm">
-          <p className="text-gray-600 text-sm">No paid registrations yet.</p>
+          <p className="text-gray-600 text-sm">You have not registered for any event yet.</p>
           <Link to="/" className={`${buttonPrimary} mt-4 inline-block`}>
             Browse events
           </Link>
@@ -84,72 +115,89 @@ export default function RaceKits() {
         /* Tabel Race Kits */
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
           <div className="p-6 border-b border-gray-100 flex justify-between items-center">
-            <h3 className="font-bold text-lg text-gray-900">Active Race Kits</h3>
-            <Link to="/dashboard/my-events" className="text-xs font-bold text-[#183626] hover:underline">
+            <h3 className="font-bold text-lg text-gray-900">Race Kits & History</h3>
+            <Link
+              to="/dashboard/my-events"
+              className="text-xs font-bold text-[#183626] hover:underline"
+            >
               View all events →
             </Link>
           </div>
 
           <div className="p-6 pt-2 divide-y divide-gray-100">
-            {kits.map(({ reg, cred, event }) => (
-              <div
-                key={reg.id}
-                className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-              >
-                {/* Kolom 1: Nama Event & Kode Registrasi */}
-                <div className="lg:w-1/4">
-                  <div className="font-bold text-sm text-gray-900">{reg.event}</div>
-                  <div className="text-xs text-gray-400 font-mono mt-0.5">
-                    {reg.registrationCode}
-                    {cred?.bibName ? ` • ${cred.bibName}` : ''}
+            {kits.map(({ reg, cred, event }) => {
+              const isPaid = reg.status === 'paid' || reg.status === 'completed';
+
+              return (
+                <div
+                  key={reg.id}
+                  className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                >
+                  {/* Kolom 1: Nama Event & Kode Registrasi */}
+                  <div className="lg:w-1/4">
+                    <div className="font-bold text-sm text-gray-900">{reg.event}</div>
+                    <div className="text-xs text-gray-400 font-mono mt-0.5">
+                      {reg.registrationCode}
+                      {cred?.bibName ? ` • ${cred.bibName}` : ''}
+                    </div>
+                  </div>
+
+                  {/* Kolom 2: Kategori & Nomor BIB */}
+                  <div className="lg:w-1/6 lg:text-center">
+                    <div className="font-bold text-sm text-[#183626]">
+                      {cred?.category || reg.category}
+                    </div>
+                    <div className="text-xs font-mono text-gray-500 mt-0.5">
+                      BIB #{cred?.bibNumber ?? reg.bibNumber ?? '-'}
+                    </div>
+                  </div>
+
+                  {/* Kolom 3: Status Pengambilan Kit / Status Registrasi */}
+                  <div className="lg:w-1/6 flex lg:justify-center">
+                    <KitStatusBadge reg={reg} collected={Boolean(cred?.kitCollectedAt)} />
+                  </div>
+
+                  {/* Kolom 4: Jadwal / Lokasi Pickup */}
+                  <div className="lg:w-1/5 text-xs text-gray-500 lg:text-center">
+                    {event?.kitVenue ? (
+                      <>
+                        <div className="font-semibold text-gray-700 truncate">{event.kitVenue}</div>
+                        <div className="text-gray-400 mt-0.5">{formatDate(event.kitDate)}</div>
+                      </>
+                    ) : (
+                      <span className="text-gray-400">Pickup schedule TBA</span>
+                    )}
+                  </div>
+
+                  {/* Kolom 5: Button Aksi */}
+                  <div className="lg:w-1/4 flex items-center lg:justify-end">
+                    {isPaid ? (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedKit({ reg, cred, event })}
+                        className="bg-[#183626] hover:opacity-90 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 transition"
+                      >
+                        <span>Show QR & Kit</span>
+                        <span aria-hidden="true">→</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedKit({ reg, cred: null, event })}
+                        className="border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 transition"
+                      >
+                        <span>View details</span>
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                {/* Kolom 2: Kategori & Nomor BIB */}
-                <div className="lg:w-1/6 lg:text-center">
-                  <div className="font-bold text-sm text-[#183626]">
-                    {cred?.category || reg.category}
-                  </div>
-                  <div className="text-xs font-mono text-gray-500 mt-0.5">
-                    BIB #{cred?.bibNumber ?? reg.bibNumber ?? '-'}
-                  </div>
-                </div>
-
-                {/* Kolom 3: Status Pengambilan Kit */}
-                <div className="lg:w-1/6 flex lg:justify-center">
-                  <KitStatusBadge collected={Boolean(cred?.kitCollectedAt)} />
-                </div>
-
-                {/* Kolom 4: Jadwal / Lokasi Pickup */}
-                <div className="lg:w-1/5 text-xs text-gray-500 lg:text-center">
-                  {event?.kitVenue ? (
-                    <>
-                      <div className="font-semibold text-gray-700 truncate">{event.kitVenue}</div>
-                      <div className="text-gray-400 mt-0.5">{formatDate(event.kitDate)}</div>
-                    </>
-                  ) : (
-                    <span className="text-gray-400">Pickup schedule TBA</span>
-                  )}
-                </div>
-
-                {/* Kolom 5: Button Aksi */}
-                <div className="lg:w-1/4 flex items-center lg:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedKit({ reg, cred, event })}
-                    className="bg-[#183626] hover:opacity-90 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 transition"
-                  >
-                    <span>Show QR & Kit</span>
-                    <span aria-hidden="true">→</span>
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* Modal Detail Race Kit & QR Pass */}
+      {/* Modal Detail Race Kit / Riwayat Registrasi */}
       {selectedKit && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto"
@@ -163,7 +211,7 @@ export default function RaceKits() {
             <div className="px-6 pt-5 pb-4 border-b border-gray-100 flex items-start justify-between gap-4">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-orange-500">
-                  Official Race Pass
+                  {isSelectedPaid ? 'Official Race Pass' : 'Registration History'}
                 </p>
                 <h3 className="text-lg font-bold text-gray-900 mt-0.5">
                   {selectedKit.reg.event}
@@ -184,7 +232,35 @@ export default function RaceKits() {
 
             {/* Body Modal */}
             <div className="px-6 py-5 space-y-5 max-h-[75vh] overflow-y-auto">
-              {!selectedKit.cred ? (
+              {!isSelectedPaid ? (
+                <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500">Registration Status</span>
+                    <KitStatusBadge reg={selectedKit.reg} collected={false} />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500">Category</span>
+                    <span className="font-bold text-[#183626]">
+                      {selectedKit.reg.category || '-'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500">Jersey Size</span>
+                    <span className="font-semibold text-gray-900">
+                      {selectedKit.reg.jerseySize || '-'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500">Total Amount</span>
+                    <span className="font-bold text-gray-900">
+                      {rupiah(selectedKit.reg.totalAmount ?? 0)}
+                    </span>
+                  </div>
+                  <p className="pt-2 border-t border-gray-200 text-gray-500">
+                    QR pass and BIB number are only issued for completed/paid registrations.
+                  </p>
+                </div>
+              ) : !selectedKit.cred ? (
                 <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
                   Your ticket could not be loaded. Please refresh the page.
                 </div>
@@ -291,7 +367,7 @@ export default function RaceKits() {
 
             {/* Footer Modal */}
             <div className="px-6 py-3.5 bg-gray-50/70 border-t border-gray-100 flex items-center justify-end gap-2">
-              {selectedKit.cred?.qrImage && (
+              {isSelectedPaid && selectedKit.cred?.qrImage && (
                 <a
                   href={selectedKit.cred.qrImage}
                   download={`bib-${selectedKit.cred.bibNumber}.svg`}
