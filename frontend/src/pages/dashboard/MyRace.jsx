@@ -8,6 +8,13 @@ import { formatCountdown, useCountdown } from '../../hooks/useCountdown';
 import { rupiah } from '../../lib/format';
 import { toast } from '../../stores/toastStore';
 
+function formatPaymentMethod(raw) {
+  if (!raw) return 'Midtrans';
+  return String(raw)
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function Timer({ iso }) {
   const left = useCountdown(iso);
   return left > 0 ? (
@@ -135,6 +142,19 @@ export default function MyEvents() {
   const [error, setError] = useState('');
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [selectedQr, setSelectedQr] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const openDetail = async (item) => {
+    setSelectedDetail(item);
+    try {
+      const res = await registrationsAPI.show(item.id);
+      if (res?.data) {
+        setSelectedDetail((prev) => ({ ...prev, ...res.data }));
+      }
+    } catch {
+
+    }
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -165,21 +185,35 @@ export default function MyEvents() {
       ? 'CONFIRMED'
       : String(selectedDetail?.status || 'PENDING').toUpperCase();
 
-  const isQualified =
+  const isQualified = Boolean(
     selectedDetail?.qualified ??
-    (selectedDetail?.status === 'paid' || selectedDetail?.status === 'completed');
+      (selectedDetail?.status === 'paid' || selectedDetail?.status === 'completed')
+  );
 
-  const isKitCollected = Boolean(selectedDetail?.kitCollected ?? selectedDetail?.kit_collected);
+  const isKitCollected = Boolean(
+    selectedDetail?.kitCollected ??
+      selectedDetail?.kit_collected ??
+      selectedDetail?.kitCollectedAt
+  );
+
+  const isCheckedIn = Boolean(
+    selectedDetail?.checkedIn ??
+      selectedDetail?.checked_in ??
+      selectedDetail?.checkedInAt ??
+      selectedDetail?.checked_in_at ??
+      selectedDetail?.ticket?.checkedInAt
+  );
 
   const invoiceNumber =
     selectedDetail?.invoiceNumber ??
     selectedDetail?.invoice_number ??
     (selectedDetail?.registrationCode
-      ? selectedDetail.registrationCode.replace(/^REG-/, 'INV-')
+      ? selectedDetail.registrationCode.replace(/^(REG|NTS)-/, 'INV-')
       : '-');
 
-  const paymentMethod =
-    selectedDetail?.paymentMethod ?? selectedDetail?.payment_method ?? 'Bank Transfer';
+  const paymentMethod = formatPaymentMethod(
+    selectedDetail?.paymentMethod ?? selectedDetail?.payment_method
+  );
 
   const paymentDate = formatPaymentDate(
     selectedDetail?.paidAt ?? selectedDetail?.paid_at ?? selectedDetail?.updatedAt
@@ -291,7 +325,7 @@ export default function MyEvents() {
                     {(r.status === 'paid' || r.status === 'completed') && (
                       <ActionMenu
                         item={r}
-                        onSelectView={(item) => setSelectedDetail(item)}
+                        onSelectView={openDetail}
                         onSelectShowQr={(item) => setSelectedQr(item)}
                       />
                     )}
@@ -426,6 +460,11 @@ export default function MyEvents() {
                     >
                       {isKitCollected ? 'YES' : 'NO'}
                     </span>
+                    {isCheckedIn && (
+                      <span className="ml-1.5 inline-block bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2.5 py-0.5 rounded uppercase">
+                        CHECKED IN
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
