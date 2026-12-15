@@ -1,19 +1,45 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  Download,
+  Mountains,
+  Users,
+  Wallet,
+  Flag,
+  Package,
+  SealWarning,
+  SealCheck,
+  ArrowRight,
+} from '@phosphor-icons/react'; // Gunakan ikon SVG inline jika belum menginstal @phosphor-icons/react
 import { getErrorMessage } from '../../api/client';
 import { organizerAPI } from '../../api/organizer';
-import EventSelect from './EventSelect';
 import Spinner from '../../components/ui/Spinner';
 import { buttonPrimary } from '../../components/ui/styles';
 import { useEventChoice } from '../../hooks/useEventChoice';
 import { rupiah } from '../../lib/format';
 
-function Stat({ label, value, sub }) {
+const STATUS_LABELS = {
+  open: 'Registration open',
+  draft: 'Draft',
+  closed: 'Registration closed',
+  finished: 'Completed',
+};
+
+function StatCard({ label, value, sub, icon: Icon, compactValue = false }) {
   return (
-    <div className="rounded-xl border border-stone-200 bg-white p-4">
-      <p className="text-xs uppercase tracking-wide text-stone-500">{label}</p>
-      <p className="mt-1 text-2xl font-extrabold text-stone-900">{value}</p>
-      {sub && <p className="text-xs text-stone-500">{sub}</p>}
+    <div className="rounded-2xl border border-[#eceae2] bg-white p-6">
+      <div className="flex items-center justify-between text-sm text-stone-500">
+        <span>{label}</span>
+        {Icon && <Icon className="h-5 w-5 text-stone-400" />}
+      </div>
+      <p
+        className={`mt-3 font-semibold leading-none text-stone-900 ${
+          compactValue ? 'text-[30px] sm:text-[34px]' : 'text-[38px] sm:text-[42px]'
+        }`}
+      >
+        {value}
+      </p>
+      {sub && <p className="mt-4 text-sm text-stone-500">{sub}</p>}
     </div>
   );
 }
@@ -35,6 +61,7 @@ export default function Dashboard() {
           setError('');
         })
         .catch((err) => !cancelled && setError(getErrorMessage(err)));
+
     load();
     const timer = setInterval(load, 30000);
     return () => {
@@ -47,26 +74,89 @@ export default function Dashboard() {
 
   if (events.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-stone-300 bg-white p-10 text-center">
-        <p className="text-stone-600">You have not created any event yet.</p>
-        <Link to="/organizer/events/new" className={`${buttonPrimary} mt-4`}>
+      <div className="rounded-2xl border border-[#eceae2] bg-white p-10 text-center text-sm text-stone-500">
+        <p>You have not created any event yet.</p>
+        <Link to="/organizer/events/new" className={`${buttonPrimary} mt-4 inline-flex`}>
           Create your first event
         </Link>
       </div>
     );
   }
 
+  const activeEvent = events.find((e) => String(e.id) === String(eventId)) || events[0];
+  const eventLocation = [activeEvent?.location?.city, activeEvent?.location?.province]
+    .filter(Boolean)
+    .join(', ');
+
+  // Kalkulasi turunan yang selaras dengan template Blade
+  const filledCount = data ? Math.max(0, (data.quota || 0) - (data.quotaRemaining || 0)) : 0;
+  const filledPct = data?.quota ? Math.round((filledCount / data.quota) * 100) : 0;
+  const kitsPct = data?.totalRegistrations
+    ? Math.round(((data.kitCollected || 0) / data.totalRegistrations) * 100)
+    : 0;
+
+  const pendingQualifications = data?.pendingQualifications ?? 0;
+  const oldestQualificationDays = data?.oldestQualificationDays ?? 0;
+  const recentRegistrations = data?.recentRegistrations ?? [];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-extrabold text-stone-900">Dashboard</h1>
-        <div className="w-full sm:w-80">
-          <EventSelect events={events} value={eventId} onChange={setEventId} />
+      {/* Header & Export */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-[34px] font-semibold tracking-tight text-emerald-950">
+            Race overview
+          </h1>
+          <p className="mt-1 text-sm text-stone-500">
+            A clear view of your race, from registration to the start line.
+          </p>
         </div>
+
+        {activeEvent && (
+          <a
+            href={`/api/organizer/dashboard/export?event_id=${activeEvent.id}`}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#d6d3c9] bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition hover:bg-[#f8f7f2]"
+          >
+            <Download className="h-4 w-4" />
+            Export report
+          </a>
+        )}
+      </div>
+
+      {/* Active Event Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#cfe3d6] bg-[#eaf3ed] px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <Mountains className="h-6 w-6 text-emerald-800" />
+          <select
+            value={eventId}
+            onChange={(e) => setEventId(e.target.value)}
+            aria-label="Select event"
+            className="cursor-pointer bg-transparent pr-4 font-semibold text-stone-900 focus:outline-none"
+          >
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>
+                {ev.name}
+              </option>
+            ))}
+          </select>
+
+          {(activeEvent?.eventDate || eventLocation) && (
+            <span className="text-sm text-stone-500">
+              {[activeEvent?.eventDate, eventLocation].filter(Boolean).join(' · ')}
+            </span>
+          )}
+        </div>
+
+        <span className="text-sm font-semibold text-emerald-800">
+          {STATUS_LABELS[activeEvent?.status] || ''}
+        </span>
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
           {error}
         </div>
       )}
@@ -75,36 +165,187 @@ export default function Dashboard() {
         !error && <Spinner />
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Registrations" value={data.totalRegistrations} sub={`${data.paid} paid · ${data.pending} pending`} />
-            <Stat label="Slots left" value={data.quotaRemaining} sub={`of ${data.quota} total`} />
-            <Stat label="Revenue" value={rupiah(data.revenue)} />
-            <Stat label="Kit collected" value={data.kitCollected} sub={`${data.checkedIn} checked in`} />
+          {/* 4 Kartu Statistik */}
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Total registrations"
+              value={data.totalRegistrations}
+              sub={
+                data.recentWeekRegistrations != null
+                  ? `+${data.recentWeekRegistrations} in the last 7 days`
+                  : `${data.paid} paid · ${data.pending} pending`
+              }
+              icon={Users}
+            />
+            <StatCard
+              label="Revenue"
+              value={rupiah(data.revenue)}
+              sub={`${data.paid} paid · ${data.pending} awaiting payment`}
+              icon={Wallet}
+              compactValue
+            />
+            <StatCard
+              label="Slots remaining"
+              value={data.quotaRemaining}
+              sub={`${filledPct}% of total capacity filled`}
+              icon={Flag}
+            />
+            <StatCard
+              label="Kits collected"
+              value={data.kitCollected}
+              sub={`${kitsPct}% of registered runners`}
+              icon={Package}
+            />
           </div>
 
-          <section className="rounded-xl border border-stone-200 bg-white p-5">
-            <h2 className="font-bold text-stone-900">By category</h2>
-            <div className="mt-4 space-y-4">
-              {data.categories.map((c) => {
-                const pct = c.quota ? Math.min(100, Math.round((c.registered / c.quota) * 100)) : 0;
-                return (
-                  <div key={c.id}>
-                    <div className="flex justify-between text-sm">
-                      <span className="font-medium">{c.name}</span>
-                      <span className="text-stone-600">
-                        {c.registered}/{c.quota} registered · {c.paid} paid · {c.slotsAvailable} left
-                      </span>
+          {/* Category Quotas + Qualification Request Card */}
+          <div className="grid gap-5 xl:grid-cols-[1.4fr_1fr]">
+            <section className="rounded-2xl border border-[#eceae2] bg-white p-7">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-semibold text-stone-900">Category quotas</h2>
+                <span className="text-sm text-stone-500">
+                  {filledCount} / {data.quota} slots
+                </span>
+              </div>
+
+              <div className="mt-6 space-y-6">
+                {data.categories.map((c) => {
+                  const pct = c.quota
+                    ? Math.min(100, Math.round((c.registered / c.quota) * 100))
+                    : 0;
+                  return (
+                    <div key={c.id}>
+                      <div className="flex justify-between text-sm">
+                        <span className="font-semibold text-stone-900">{c.name}</span>
+                        <span className="text-stone-500">
+                          {c.registered} / {c.quota} · {c.slotsAvailable} left
+                        </span>
+                      </div>
+                      <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#e8efe9]">
+                        <div
+                          className="h-2 rounded-full bg-emerald-800 transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-stone-200">
-                      <div className="h-full bg-green-600" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-              {data.categories.length === 0 && <p className="text-sm text-stone-500">No categories yet.</p>}
+                  );
+                })}
+                {data.categories.length === 0 && (
+                  <p className="text-sm text-stone-500">No categories yet for this event.</p>
+                )}
+              </div>
+            </section>
+
+            {pendingQualifications > 0 ? (
+              <section className="rounded-2xl border border-[#f1dfb8] bg-[#fbf0dc] p-7">
+                <SealWarning className="h-8 w-8 text-[#a8670f]" />
+                <h2 className="mt-3 text-[26px] font-semibold leading-tight text-stone-900">
+                  {pendingQualifications} qualification{' '}
+                  {pendingQualifications === 1 ? 'request' : 'requests'} waiting for review
+                </h2>
+                <p className="mt-3 text-sm text-[#a8670f]">
+                  The oldest request was submitted {oldestQualificationDays}{' '}
+                  {oldestQualificationDays === 1 ? 'day' : 'days'} ago. Keep runners moving toward
+                  the start line.
+                </p>
+                <Link
+                  to="/organizer/qualifications"
+                  className="mt-5 inline-flex items-center gap-2 rounded-xl border border-[#d6c299] bg-white/80 px-4 py-2.5 text-sm font-medium text-stone-900 transition hover:bg-white"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  Review qualifications
+                </Link>
+              </section>
+            ) : (
+              <section className="rounded-2xl border border-[#eceae2] bg-white p-7">
+                <SealCheck className="h-8 w-8 text-emerald-800" />
+                <h2 className="mt-3 text-xl font-semibold text-stone-900">
+                  No qualification requests waiting
+                </h2>
+                <p className="mt-2 text-sm text-stone-500">
+                  New requests from runners will appear here for review.
+                </p>
+              </section>
+            )}
+          </div>
+
+          {/* Tabel Recent Registrations */}
+          <section className="overflow-hidden rounded-2xl border border-[#eceae2] bg-white">
+            <div className="flex items-center justify-between p-7 pb-5">
+              <h2 className="text-xl font-semibold text-stone-900">Recent registrations</h2>
+              <Link
+                to="/organizer/participants"
+                className="text-sm font-semibold text-emerald-800 hover:underline"
+              >
+                View all participants →
+              </Link>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-[#f8f7f2] text-xs font-medium uppercase tracking-wide text-stone-500">
+                  <tr>
+                    <th className="px-6 py-3.5">Participant</th>
+                    <th className="px-6 py-3.5">BIB</th>
+                    <th className="px-6 py-3.5">Category</th>
+                    <th className="px-6 py-3.5">Registered</th>
+                    <th className="px-6 py-3.5">Payment</th>
+                    <th className="px-6 py-3.5">Kit status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#eceae2]">
+                  {recentRegistrations.length > 0 ? (
+                    recentRegistrations.map((r) => (
+                      <tr key={r.id || r.bib}>
+                        <td className="px-6 py-4">
+                          <p className="font-semibold text-stone-900">{r.name}</p>
+                          <p className="text-xs text-stone-500">{r.email}</p>
+                        </td>
+                        <td className="px-6 py-4 text-stone-700">{r.bib || '-'}</td>
+                        <td className="px-6 py-4 text-stone-700">{r.category}</td>
+                        <td className="px-6 py-4 text-stone-500">{r.registered}</td>
+                        <td className="px-6 py-4">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
+                              r.paid
+                                ? 'bg-[#e3f0e8] text-emerald-800'
+                                : 'bg-[#fdf0d5] text-[#a8670f]'
+                            }`}
+                          >
+                            {r.paid ? 'Paid' : 'Awaiting payment'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
+                              r.kit
+                                ? 'bg-[#e3f0e8] text-emerald-800'
+                                : 'bg-[#f0efea] text-stone-500'
+                            }`}
+                          >
+                            {r.kit ? 'Collected' : 'Not collected'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="px-6 py-10 text-center text-sm text-stone-500">
+                        No registrations yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-[#eceae2] px-7 py-4 text-xs text-stone-500">
+              <span>
+                Showing the {recentRegistrations.length} most recent registrations
+              </span>
+              <span>Updates automatically every 30 seconds</span>
             </div>
           </section>
-          <p className="text-xs text-stone-500">Updates automatically every 30 seconds.</p>
         </>
       )}
     </div>
