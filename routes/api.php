@@ -54,6 +54,8 @@ Route::prefix('v1')->group(function () {
         Route::get('transfers', [TransferController::class, 'index']);
         Route::post('registrations/{id}/transfer', [TransferController::class, 'store']);
         Route::patch('transfers/{id}', [TransferController::class, 'respond']);
+
+        Route::post('registrations/{id}/qualification', [RegistrationController::class, 'submitQualification']);
         
 
         // ================== ADMIN ONLY ROUTES ==================

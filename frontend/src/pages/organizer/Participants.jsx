@@ -765,9 +765,29 @@ export default function Participants() {
               {/* Qualification */}
               <div className="flex items-center justify-between text-sm">
                 <span className="text-stone-500">Qualification</span>
-                <span className="inline-flex rounded-full bg-[#e3f0e8] px-2.5 py-1 text-xs font-medium text-emerald-800">
-                  {selected.qualificationStatus || 'Not required'}
-                </span>
+                {(() => {
+                  const qStatus = String(
+                    selected.qualificationStatus || selected.qualification || 'not_required'
+                  ).toLowerCase();
+
+                  const badgeMap = {
+                    approved: { label: 'Approved', className: 'bg-[#e3f0e8] text-emerald-800' },
+                    verified: { label: 'Approved', className: 'bg-[#e3f0e8] text-emerald-800' },
+                    pending: { label: 'Pending review', className: 'bg-[#fdf0d5] text-[#a8670f]' },
+                    rejected: { label: 'Rejected', className: 'bg-[#fde8e8] text-[#b42318]' },
+                    not_required: { label: 'Not required', className: 'bg-[#f0efea] text-stone-600' },
+                  };
+
+                  const badge = badgeMap[qStatus] || badgeMap.not_required;
+
+                  return (
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${badge.className}`}
+                    >
+                      {badge.label}
+                    </span>
+                  );
+                })()}
               </div>
             </div>
 

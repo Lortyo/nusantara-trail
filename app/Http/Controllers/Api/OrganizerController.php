@@ -50,7 +50,7 @@ class OrganizerController extends Controller
     }
 
     // GET /organizer/registrations
-    public function registrations(Request $request)
+public function registrations(Request $request)
     {
         $query = Registration::query();
 
@@ -112,15 +112,44 @@ class OrganizerController extends Controller
             ->groupBy(fn ($pay) => (string) $pay->registration_id)
             ->map->first();
 
+        $allQuals = \App\Models\Qualification::whereIn('user_id', $this->idVariants($userIds))
+            ->orderByDesc('created_at')
+            ->get();
+
+        $qualsByCat = $allQuals
+            ->groupBy(fn ($q) => (string) $q->user_id . ':' . (string) $q->event_id . ':' . (string) $q->category_id)
+            ->map->first();
+
+        $qualsByEvent = $allQuals
+            ->groupBy(fn ($q) => (string) $q->user_id . ':' . (string) $q->event_id)
+            ->map->first();
+
         $countryMap = ['id' => 'Indonesia', 'my' => 'Malaysia', 'sg' => 'Singapore'];
 
-        $data = $items->map(function ($r) use ($categories, $users, $profiles, $tickets, $payments, $countryMap) {
+        $data = $items->map(function ($r) use ($categories, $users, $profiles, $tickets, $payments, $qualsByCat, $qualsByEvent, $countryMap) {
             $id = (string) $r->getKey();
-            $cat = $categories->get((string) $r->category_id);
-            $user = $users->get((string) $r->user_id);
-            $profile = $profiles->get((string) $r->user_id);
+            $eid = (string) ($r->event_id ?? '');
+            $cid = (string) ($r->category_id ?? '');
+            $uid = (string) ($r->user_id ?? '');
+
+            $cat = $categories->get($cid);
+            $user = $users->get($uid);
+            $profile = $profiles->get($uid);
             $ticket = $tickets->get($id);
             $payment = $payments->get($id);
+
+            $qual = $qualsByCat->get("{$uid}:{$eid}:{$cid}")
+                ?? $qualsByEvent->get("{$uid}:{$eid}");
+
+            $requiresQual = (bool) (
+                data_get($cat, 'qualification.required')
+                ?? $cat?->qualificationRequired
+                ?? $cat?->qualification_required
+            );
+
+            $qualStatus = $qual?->status
+                ?? $r->qualificationStatus
+                ?? ($requiresQual ? 'pending' : 'not_required');
 
             $natCode = strtolower((string) ($r->nationality ?? $profile?->nationality ?? ''));
             $natLabel = $countryMap[$natCode] ?? ($natCode ? strtoupper($natCode) : null);
@@ -155,27 +184,30 @@ class OrganizerController extends Controller
                 ?? ($payment ? 'Midtrans' : ($r->status === 'paid' ? 'Manual / Offline' : null));
 
             return [
-                'id'               => $id,
-                'registrationCode' => $r->registrationCode ?? $r->code,
-                'bibNumber'        => $bib,
-                'bib'              => $bib,
-                'name'             => $r->fullName ?? $profile?->fullName ?? $user?->name ?? '-',
-                'email'            => $r->email ?? $user?->email ?? '-',
-                'phone'            => $r->phone ?? $profile?->phone ?? null,
-                'nat'              => $natCode ?: 'id',
-                'nationality'      => $natLabel,
-                'category'         => $catLabel,
-                'jerseySize'       => $r->jerseySize ?? $profile?->jerseySize ?? $profile?->jersey_size ?? '-',
-                'status'           => $r->status,
-                'amount'           => $payment?->amount ?? $r->amount ?? null,
-                'rate'             => $r->rate ?? ($natCode === 'id' || ! $natCode ? 'Local' : 'International'),
-                'paymentMethod'    => $method,
-                'paidAt'           => $payment?->paidAt ?? $r->paidAt ?? null,
-                'kitCollectedAt'   => $ticket?->kitCollectedAt ?? $r->kitCollectedAt ?? null,
-                'kitCollectedBy'   => $ticket?->kitCollectedBy ?? $r->kitCollectedBy ?? null,
-                'checkedInAt'      => $ticket?->checkedInAt ?? $r->checkedInAt ?? null,
-                'emergencyContact' => $em,
-                'createdAt'        => $r->created_at,
+                'id'                    => $id,
+                'registrationCode'      => $r->registrationCode ?? $r->code,
+                'bibNumber'             => $bib,
+                'bib'                   => $bib,
+                'name'                  => $r->fullName ?? $profile?->fullName ?? $user?->name ?? '-',
+                'email'                 => $r->email ?? $user?->email ?? '-',
+                'phone'                 => $r->phone ?? $profile?->phone ?? null,
+                'nat'                   => $natCode ?: 'id',
+                'nationality'           => $natLabel,
+                'category'              => $catLabel,
+                'jerseySize'            => $r->jerseySize ?? $profile?->jerseySize ?? $profile?->jersey_size ?? '-',
+                'status'                => $r->status,
+                'amount'                => $payment?->amount ?? $r->amount ?? null,
+                'rate'                  => $r->rate ?? ($natCode === 'id' || ! $natCode ? 'Local' : 'International'),
+                'paymentMethod'         => $method,
+                'paidAt'                => $payment?->paidAt ?? $r->paidAt ?? null,
+                'kitCollectedAt'        => $ticket?->kitCollectedAt ?? $r->kitCollectedAt ?? null,
+                'kitCollectedBy'        => $ticket?->kitCollectedBy ?? $r->kitCollectedBy ?? null,
+                'checkedInAt'           => $ticket?->checkedInAt ?? $r->checkedInAt ?? null,
+                'qualificationStatus'   => $qualStatus,
+                'qualification'         => $qualStatus,
+                'qualificationRequired' => $requiresQual,
+                'emergencyContact'      => $em,
+                'createdAt'             => $r->created_at,
             ];
         });
 
@@ -508,10 +540,9 @@ class OrganizerController extends Controller
 
         if ($q = $this->stringParam($request, 'q')) {
             $query->where(function ($sub) use ($q) {
-                $sub->where('claimedRace', 'like', "%{$q}%")
-                    ->orWhere('raceName', 'like', "%{$q}%")
-                    ->orWhere('runnerName', 'like', "%{$q}%")
-                    ->orWhere('registrationCode', 'like', "%{$q}%");
+                $sub->where('raceName', 'like', "%{$q}%")
+                    ->orWhere('requestCode', 'like', "%{$q}%")
+                    ->orWhere('raceBib', 'like', "%{$q}%");
             });
         }
 
@@ -519,26 +550,34 @@ class OrganizerController extends Controller
         $paginated = $query->orderByDesc('created_at')->paginate($limit);
         $items = collect($paginated->items());
 
-        $regIds = $items->map(fn ($q) => (string) ($q->registration_id ?? ''))->filter()->unique()->values()->all();
         $catIds = $items->map(fn ($q) => (string) ($q->category_id ?? ''))->filter()->unique()->values()->all();
         $userIds = $items->map(fn ($q) => (string) ($q->user_id ?? ''))->filter()->unique()->values()->all();
 
-        $regs = Registration::whereIn('_id', $this->idVariants($regIds))->get()->keyBy(fn ($r) => (string) $r->getKey());
+        // Cari registration milik user pada event terkait
+        $regs = Registration::whereIn('user_id', $this->idVariants($userIds))->get();
+        $regsByUserEvent = $regs
+            ->groupBy(fn ($r) => (string) $r->user_id . ':' . (string) $r->event_id)
+            ->map->first();
+
+        $regIds = $regs->map(fn ($r) => (string) $r->getKey())->filter()->unique()->values()->all();
+
         $cats = RaceCategory::whereIn('_id', $this->idVariants($catIds))->get()->keyBy(fn ($c) => (string) $c->getKey());
         $users = User::whereIn('_id', $this->idVariants($userIds))->get()->keyBy(fn ($u) => (string) $u->getKey());
         $profiles = Profile::whereIn('user_id', $this->idVariants($userIds))->get()->keyBy(fn ($p) => (string) $p->user_id);
         $tickets = Ticket::whereIn('registration_id', $this->idVariants($regIds))->get()->keyBy(fn ($t) => (string) $t->registration_id);
 
-        $data = $items->map(function ($item) use ($regs, $cats, $users, $profiles, $tickets) {
-            $rid = (string) ($item->registration_id ?? '');
+        $data = $items->map(function ($item) use ($regsByUserEvent, $cats, $users, $profiles, $tickets) {
             $cid = (string) ($item->category_id ?? '');
             $uid = (string) ($item->user_id ?? '');
+            $eid = (string) ($item->event_id ?? '');
 
-            $reg = $regs->get($rid);
+            $reg = $regsByUserEvent->get("{$uid}:{$eid}");
+            $rid = $reg ? (string) $reg->getKey() : '';
+
             $cat = $cats->get($cid ?: (string) ($reg?->category_id ?? ''));
-            $user = $users->get($uid ?: (string) ($reg?->user_id ?? ''));
-            $profile = $profiles->get($uid ?: (string) ($reg?->user_id ?? ''));
-            $ticket = $tickets->get($rid);
+            $user = $users->get($uid);
+            $profile = $profiles->get($uid);
+            $ticket = $rid !== '' ? $tickets->get($rid) : null;
 
             $catLabel = '-';
             if ($cat) {
@@ -548,30 +587,30 @@ class OrganizerController extends Controller
                     : $cat->name;
             }
 
-            $proofPath = $item->proofUrl ?? $item->proofPath ?? $item->proof_path ?? null;
+            $proofPath = $item->proofPath ?? null;
             $proofUrl = $proofPath && ! str_starts_with($proofPath, 'http')
                 ? asset('storage/' . ltrim($proofPath, '/'))
                 : $proofPath;
 
             return [
                 'id'                => (string) $item->getKey(),
-                'registrationCode'  => $reg?->registrationCode ?? $item->registrationCode ?? '-',
+                'registrationCode'  => $reg?->registrationCode ?? $item->requestCode ?? '-',
                 'bibNumber'         => $ticket?->bibNumber ?? $reg?->bibNumber ?? '-',
                 'runnerName'        => $reg?->fullName ?? $profile?->fullName ?? $user?->name ?? '-',
                 'category'          => $catLabel,
-                'requirement'       => $cat?->qualificationRequirement ?? $cat?->qualification_requirement ?? null,
-                'cutoffDate'        => $cat?->qualificationCutoff ?? null,
-                'claimedRace'       => $item->claimedRace ?? $item->raceName ?? '-',
-                'claimedDistance'   => $item->claimedDistance ?? $item->distanceKm ?? '-',
-                'claimedRaceDate'   => $item->claimedRaceDate ?? $item->raceDate ?? null,
-                'claimedFinishTime' => $item->claimedFinishTime ?? $item->finishTime ?? '-',
-                'claimedBib'        => $item->claimedBib ?? $item->raceBib ?? '-',
+                'requirement'       => data_get($cat, 'qualification.requirement') ?? $cat?->qualificationRequirement ?? null,
+                'cutoffDate'        => data_get($cat, 'qualification.cutoffDate') ?? $cat?->qualificationCutoff ?? null,
+                'claimedRace'       => $item->raceName ?? '-',
+                'claimedDistance'   => $item->distanceKm ?? '-',
+                'claimedRaceDate'   => $item->raceDate ?? null,
+                'claimedFinishTime' => $item->finishTime ?? '-',
+                'claimedBib'        => $item->raceBib ?? '-',
                 'resultUrl'         => $item->resultUrl ?? null,
                 'proofUrl'          => $proofUrl,
                 'proofName'         => $item->proofName ?? ($proofPath ? basename($proofPath) : null),
-                'proofSize'         => $item->proofSize ?? null,
+                'proofSize'         => null,
                 'status'            => $item->status ?? 'pending',
-                'note'              => $item->note ?? $item->reviewNote ?? null,
+                'note'              => $item->reviewNote ?? null,
                 'submittedAt'       => $item->created_at,
             ];
         });
@@ -603,22 +642,66 @@ class OrganizerController extends Controller
 
         $qual = \App\Models\Qualification::findOrFail($id);
         $newStatus = $data['decision'] === 'approve' ? 'approved' : 'rejected';
+        $noteText = trim((string) ($data['note'] ?? ''));
 
         $qual->update([
             'status'     => $newStatus,
-            'note'       => $data['note'] ?? null,
+            'reviewNote' => $noteText !== '' ? $noteText : null,
             'reviewedAt' => now(),
             'reviewedBy' => (string) $request->user()->getKey(),
         ]);
 
-        // Ikut perbarui status kualifikasi di Registration jika ada
-        if ($qual->registration_id) {
-            Registration::whereIn('_id', $this->idVariants([(string) $qual->registration_id]))
-                ->update(['qualificationStatus' => $newStatus]);
+        // Ambil data user, profil, event, dan kategori untuk pengiriman email notifikasi
+        $user = User::find($qual->user_id);
+        $profile = Profile::whereIn('user_id', $this->idVariants([(string) $qual->user_id]))->first();
+        $event = RaceEvent::find($qual->event_id);
+        $cat = RaceCategory::find($qual->category_id);
+
+        $to = $user?->email;
+        if ($to) {
+            $runnerName = $profile?->fullName ?? $user?->name ?? 'Runner';
+            $eventName = $event?->name ?? 'Nusantara Trail Series';
+            $catLabel = $cat ? ($this->km($cat->distanceKm) . 'K ' . $cat->name) : 'kategori pilihan Anda';
+
+            $subject = $newStatus === 'approved'
+                ? "[Nusantara Trail] Kualifikasi Disetujui – {$eventName}"
+                : "[Nusantara Trail] Kualifikasi Ditolak – {$eventName}";
+
+            $bodyLines = [
+                "Halo {$runnerName},",
+                "",
+                $newStatus === 'approved'
+                    ? "Pengajuan bukti kualifikasi Anda untuk kategori {$catLabel} pada event {$eventName} telah DISETUJUI oleh tim organizer."
+                    : "Pengajuan bukti kualifikasi Anda untuk kategori {$catLabel} pada event {$eventName} belum dapat disetujui (DITOLAK).",
+            ];
+
+            if ($noteText !== '') {
+                $bodyLines[] = "";
+                $bodyLines[] = "Catatan Reviewer:";
+                $bodyLines[] = $noteText;
+            }
+
+            $bodyLines[] = "";
+            $bodyLines[] = $newStatus === 'approved'
+                ? "Silakan masuk ke portal peserta (Menu Upgrade / Downgrade) untuk melanjutkan proses perubahan kategori dan pembayaran selisih biaya."
+                : "Anda dapat mengunggah ulang bukti kualifikasi yang sesuai melalui halaman Upgrade / Downgrade di portal peserta.";
+            $bodyLines[] = "";
+            $bodyLines[] = "Salam olahraga,";
+            $bodyLines[] = "Tim Nusantara Trail Series";
+
+            try {
+                Mail::raw(implode("\n", $bodyLines), function ($mail) use ($to, $subject) {
+                    $mail->to($to)->subject($subject);
+                });
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Gagal mengirim email review kualifikasi: ' . $e->getMessage());
+            }
         }
 
         return response()->json([
-            'message' => $newStatus === 'approved' ? 'Qualification approved.' : 'Qualification rejected.',
+            'message' => $newStatus === 'approved'
+                ? 'Qualification approved & email sent.'
+                : 'Qualification rejected & email sent.',
             'data'    => $qual->fresh(),
         ]);
     }

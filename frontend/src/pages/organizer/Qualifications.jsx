@@ -342,7 +342,9 @@ export default function Qualifications() {
                       label: r.status || '-',
                       className: 'bg-stone-100 text-stone-600',
                     };
-                    const submittedShort = r.submittedAt ? formatDate(r.submittedAt) : r.submittedShort || '-';
+                    const submittedShort = r.submittedAt
+                      ? formatDate(r.submittedAt)
+                      : r.submittedShort || '-';
 
                     return (
                       <tr
@@ -363,10 +365,11 @@ export default function Qualifications() {
                           <p className="font-semibold text-stone-900">
                             {r.claimedRace || r.race || '-'}
                           </p>
-                          <p className="mt-0.5 text-xs text-stone-500">
-                            {r.claimedDistance ?? r.distance ?? '-'} km ·{' '}
-                            {r.claimedRaceDate ? formatDate(r.claimedRaceDate) : r.raceDate || '-'}
-                          </p>
+                          {r.resultUrl && (
+                            <p className="mt-0.5 max-w-[260px] truncate text-xs text-stone-500">
+                              {r.resultUrl}
+                            </p>
+                          )}
                         </td>
                         <td className="px-6 py-4">
                           <span
@@ -515,39 +518,23 @@ export default function Qualifications() {
               <div>
                 <h3 className="font-semibold text-stone-900">Claimed race details</h3>
                 <dl className="mt-3 space-y-2.5 text-sm">
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-stone-500">Race</dt>
+                  <div className="flex items-start justify-between gap-4">
+                    <dt className="shrink-0 text-stone-500">Race</dt>
                     <dd className="text-right font-semibold text-stone-900">
                       {selected.claimedRace || selected.race || '-'}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-stone-500">Date / Distance</dt>
-                    <dd className="font-semibold text-stone-900">
-                      {selected.claimedRaceDate
-                        ? formatDate(selected.claimedRaceDate)
-                        : selected.raceDate || '-'}{' '}
-                      / {selected.claimedDistance ?? selected.distance ?? '-'} km
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-stone-500">Finish time / BIB</dt>
-                    <dd className="font-semibold text-stone-900">
-                      {selected.claimedFinishTime || selected.finish || '-'} /{' '}
-                      {selected.claimedBib || selected.raceBib || '-'}
-                    </dd>
-                  </div>
                   {selected.resultUrl && (
-                    <div className="flex justify-between gap-4">
-                      <dt className="text-stone-500">Result link</dt>
-                      <dd>
+                    <div className="flex items-start justify-between gap-4">
+                      <dt className="shrink-0 text-stone-500">Result link</dt>
+                      <dd className="text-right">
                         <a
                           href={selected.resultUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="font-semibold text-emerald-800 underline"
+                          className="break-all font-semibold text-emerald-800 underline hover:text-emerald-950"
                         >
-                          Open
+                          {selected.resultUrl}
                         </a>
                       </dd>
                     </div>
