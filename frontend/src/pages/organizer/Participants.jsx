@@ -235,6 +235,80 @@ export default function Participants() {
     }
   };
 
+  const [exporting, setExporting] = useState(false);
+
+  const handleExport = async () => {
+    if (!eventId || exporting) return;
+    setExporting(true);
+    try {
+      const all = [];
+      let p = 1;
+      for (;;) {
+        const res = await organizerAPI.registrations({
+          event_id: eventId,
+          category_id: categoryId || undefined,
+          status: status || undefined,
+          q: q || undefined,
+          page: p,
+          limit: 200,
+        });
+        all.push(...(res.data || []));
+        if (!res.meta || p >= res.meta.last_page) break;
+        p += 1;
+      }
+
+      const headers = [
+        'Registration Code',
+        'BIB',
+        'Name',
+        'Email',
+        'Category',
+        'Jersey Size',
+        'Status',
+        'Kit Collected At',
+        'Checked In At',
+      ];
+
+      const escapeCsv = (val) => `"${(val == null ? '' : String(val)).replace(/"/g, '""')}"`;
+
+      const lines = [
+        'sep=,',
+        headers.join(','),
+        ...all.map((r) =>
+          [
+            r.registrationCode,
+            r.bibNumber,
+            r.name,
+            r.email,
+            r.category,
+            r.jerseySize,
+            r.status,
+            r.kitCollectedAt ? formatDateTime(r.kitCollectedAt) : '',
+            r.checkedInAt ? formatDateTime(r.checkedInAt) : '',
+          ]
+            .map(escapeCsv)
+            .join(',')
+        ),
+      ];
+
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+        type: 'text/csv;charset=utf-8;',
+      });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `participants-${eventId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Failed to export CSV.'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   if (loadingEvents) return <Spinner />;
 
   if (events.length === 0) {
@@ -509,13 +583,15 @@ export default function Participants() {
 
       {/* Bottom Action Buttons */}
       <div className="mt-6 flex flex-wrap gap-3">
-        <a
-          href={`/api/organizer/dashboard/export?event_id=${eventId}`}
-          className="inline-flex items-center gap-2 rounded-xl border border-[#d6d3c9] bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition hover:bg-[#f8f7f2]"
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={handleExport}
+          className="inline-flex items-center gap-2 rounded-xl border border-[#d6d3c9] bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition hover:bg-[#f8f7f2] disabled:opacity-60"
         >
           <DownloadSimple className="h-4 w-4" />
-          Export CSV
-        </a>
+          {exporting ? 'Exporting...' : 'Export CSV'}
+        </button>
         <button
           type="button"
           onClick={openAddModal}

@@ -61,17 +61,33 @@ Route::prefix('v1')->group(function () {
             Route::post('events', [AdminEventController::class, 'store']);
             Route::put('events/{id}', [AdminEventController::class, 'update']);
             Route::delete('events/{id}', [AdminEventController::class, 'destroy']);
+            Route::patch('events/{id}/status', [EventController::class, 'changeStatus']);
+
             Route::post('events/{eventId}/categories', [CategoryController::class, 'store']);
+
             Route::put('categories/{id}', [CategoryController::class, 'update']);
             Route::delete('categories/{id}', [CategoryController::class, 'destroy']);
-            Route::patch('events/{id}/status', [EventController::class, 'changeStatus']);
+
             Route::get('organizer/registrations', [OrganizerController::class, 'registrations']);
+
+            Route::get('organizer/registrations', [OrganizerController::class, 'registrations']);
+            Route::post('organizer/events/{eventId}/registrations', [OrganizerController::class, 'storeRegistration']);
+            Route::put('organizer/registrations/{id}', [OrganizerController::class, 'updateRegistration']);
+            Route::post('organizer/registrations/{id}/email', [OrganizerController::class, 'emailRegistration']);
+
             Route::post('organizer/checkin/scan', [OrganizerController::class, 'scan']);
+
             Route::get('organizer/dashboard/summary', [OrganizerController::class, 'dashboardSummary']);
+
             Route::post('organizer/events/{eventId}/results', [ResultController::class, 'store']);
+
             Route::put('organizer/results/{id}', [ResultController::class, 'update']);
+
             Route::get('organizer/events', [EventController::class, 'adminIndex']);
             Route::get('organizer/events/{id}', [EventController::class, 'adminShow']);
+
+            Route::get('organizer/qualifications', [OrganizerController::class, 'qualifications']);
+            Route::patch('organizer/qualifications/{id}', [OrganizerController::class, 'reviewQualification']);
         });
     });
 });

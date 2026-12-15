@@ -4,16 +4,19 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\ParticipantHelpers;
 use App\Http\Controllers\Controller;
+use App\Models\CategoryChange;
+use App\Models\Payment;
 use App\Models\Profile;
 use App\Models\RaceCategory;
+use App\Models\RaceEvent;
 use App\Models\Registration;
 use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Http\Request;
-use App\Models\CategoryChange;
-use App\Models\Payment;
-use App\Models\RaceEvent;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use MongoDB\BSON\ObjectId;
 
 class OrganizerController extends Controller
 {
@@ -26,94 +29,168 @@ class OrganizerController extends Controller
         return is_string($v) && trim($v) !== '' ? trim($v) : null;
     }
 
+    /**
+     * Bantu mencocokkan foreign key yang tersimpan sebagai string maupun MongoDB ObjectId.
+     */
+    private function idVariants(array $ids): array
+    {
+        $out = [];
+        foreach ($ids as $id) {
+            $str = (string) $id;
+            if ($str === '') {
+                continue;
+            }
+            $out[] = $str;
+            if (preg_match('/^[a-f0-9]{24}$/i', $str)) {
+                $out[] = new ObjectId($str);
+            }
+        }
+
+        return $out;
+    }
+
     // GET /organizer/registrations
     public function registrations(Request $request)
     {
-        $limit = min(max((int) $request->query('limit', 10), 1), 100);
+        $query = Registration::query();
 
-        $sortable = ['created_at' => 'created_at', 'createdAt' => 'created_at', 'totalAmount' => 'totalAmount', 'status' => 'status'];
-        $raw = $this->stringParam($request, 'sort') ?? '-created_at';
-        $dir = str_starts_with($raw, '-') ? 'desc' : 'asc';
-        $field = $sortable[ltrim($raw, '-')] ?? 'created_at';
-
-        $q = Registration::query();
-
-        if ($v = $this->stringParam($request, 'event_id')) {
-            $q->where('event_id', $v);
+        if ($eventId = $this->stringParam($request, 'event_id')) {
+            $query->whereIn('event_id', $this->idVariants([$eventId]));
         }
-        if ($v = $this->stringParam($request, 'category_id')) {
-            $q->where('category_id', $v);
+        if ($categoryId = $this->stringParam($request, 'category_id')) {
+            $query->whereIn('category_id', $this->idVariants([$categoryId]));
         }
-        if ($v = $this->stringParam($request, 'status')) {
-            $q->where('status', $v);
+        if ($status = $this->stringParam($request, 'status')) {
+            $query->where('status', $status);
         }
+        if ($q = $this->stringParam($request, 'q')) {
+            // Cari juga registration_id yang punya bibNumber cocok di koleksi tickets
+            $matchedRegIds = Ticket::where('bibNumber', 'like', "%{$q}%")
+                ->pluck('registration_id')
+                ->map(fn ($id) => (string) $id)
+                ->all();
 
-        // Cari berdasarkan nama, email, nomor BIB, atau kode registrasi
-        if ($s = $this->stringParam($request, 'q')) {
-            $s = mb_substr($s, 0, 60);
-            $userIds = Profile::where('fullName', 'like', '%' . $s . '%')->pluck('user_id')->map(fn ($v) => (string) $v)->all();
-            $userIds = array_merge(
-                $userIds,
-                User::where('email', 'like', '%' . $s . '%')->get()->map(fn ($u) => (string) $u->getKey())->all()
-            );
-            $regIds = Ticket::where('bibNumber', 'like', '%' . $s . '%')->pluck('registration_id')->map(fn ($v) => (string) $v)->all();
+            $query->where(function ($sub) use ($q, $matchedRegIds) {
+                $sub->where('fullName', 'like', "%{$q}%")
+                    ->orWhere('email', 'like', "%{$q}%")
+                    ->orWhere('bibNumber', 'like', "%{$q}%")
+                    ->orWhere('registrationCode', 'like', "%{$q}%");
 
-            $q->where(function ($w) use ($userIds, $regIds, $s) {
-                $w->whereIn('user_id', $userIds)
-                    ->orWhereIn('_id', $regIds)
-                    ->orWhere('registrationCode', 'like', '%' . $s . '%');
+                if (! empty($matchedRegIds)) {
+                    $sub->orWhereIn('_id', $this->idVariants($matchedRegIds));
+                }
             });
         }
 
-        $page = $q->orderBy($field, $dir)->paginate($limit);
-        $regs = $page->getCollection();
+        $limit = min(200, max(1, (int) $request->query('limit', 20)));
+        $paginated = $query->orderByDesc('created_at')->paginate($limit);
+        $items = collect($paginated->items());
 
-        $uids = $regs->pluck('user_id')->map(fn ($v) => (string) $v)->unique()->all();
-        $users = User::whereIn('_id', $uids)->get()->keyBy(fn ($u) => (string) $u->getKey());
-        $profiles = Profile::whereIn('user_id', $uids)->get()->keyBy(fn ($p) => (string) $p->user_id);
-        $tickets = Ticket::whereIn('registration_id', $regs->map(fn ($r) => (string) $r->getKey())->all())->get()
-            ->keyBy(fn ($t) => (string) $t->registration_id);
-        $cats = RaceCategory::whereIn('_id', $regs->pluck('category_id')->unique()->all())->get()
+        $catIds = $items->map(fn ($r) => (string) ($r->category_id ?? ''))->filter()->unique()->values()->all();
+        $userIds = $items->map(fn ($r) => (string) ($r->user_id ?? ''))->filter()->unique()->values()->all();
+        $regIds = $items->map(fn ($r) => (string) $r->getKey())->filter()->unique()->values()->all();
+
+        $categories = RaceCategory::whereIn('_id', $this->idVariants($catIds))
+            ->get()
             ->keyBy(fn ($c) => (string) $c->getKey());
 
-        $data = $regs->map(function ($r) use ($users, $profiles, $tickets, $cats) {
+        $users = User::whereIn('_id', $this->idVariants($userIds))
+            ->get()
+            ->keyBy(fn ($u) => (string) $u->getKey());
+
+        $profiles = Profile::whereIn('user_id', $this->idVariants($userIds))
+            ->get()
+            ->keyBy(fn ($p) => (string) $p->user_id);
+
+        $tickets = Ticket::whereIn('registration_id', $this->idVariants($regIds))
+            ->get()
+            ->keyBy(fn ($t) => (string) $t->registration_id);
+
+        $payments = Payment::whereIn('registration_id', $this->idVariants($regIds))
+            ->orderByDesc('created_at')
+            ->get()
+            ->groupBy(fn ($pay) => (string) $pay->registration_id)
+            ->map->first();
+
+        $countryMap = ['id' => 'Indonesia', 'my' => 'Malaysia', 'sg' => 'Singapore'];
+
+        $data = $items->map(function ($r) use ($categories, $users, $profiles, $tickets, $payments, $countryMap) {
             $id = (string) $r->getKey();
-            $u = $users[(string) $r->user_id] ?? null;
-            $p = $profiles[(string) $r->user_id] ?? null;
-            $t = $tickets[$id] ?? null;
-            $c = $cats[(string) $r->category_id] ?? null;
+            $cat = $categories->get((string) $r->category_id);
+            $user = $users->get((string) $r->user_id);
+            $profile = $profiles->get((string) $r->user_id);
+            $ticket = $tickets->get($id);
+            $payment = $payments->get($id);
+
+            $natCode = strtolower((string) ($r->nationality ?? $profile?->nationality ?? ''));
+            $natLabel = $countryMap[$natCode] ?? ($natCode ? strtoupper($natCode) : null);
+
+            $catLabel = '-';
+            if ($cat) {
+                $prefix = $cat->distanceKm ? $this->km($cat->distanceKm) . 'K' : '';
+                $catLabel = ($prefix && ! str_starts_with($cat->name, $prefix))
+                    ? "{$prefix} {$cat->name}"
+                    : $cat->name;
+            }
+
+            // Ambil emergencyContact (bisa berupa array/object BSON di Registration atau Profile)
+            $rawEm = $r->emergencyContact ?? $profile?->emergencyContact ?? [];
+            if ($rawEm instanceof \MongoDB\Model\BSONDocument || is_object($rawEm)) {
+                $rawEm = (array) $rawEm;
+            }
+
+            $em = [
+                'name'         => $rawEm['name'] ?? $profile?->emergency_name ?? null,
+                'relationship' => $rawEm['relationship'] ?? $rawEm['rel'] ?? $profile?->emergency_relationship ?? null,
+                'phone'        => $rawEm['phone'] ?? $profile?->emergency_phone ?? null,
+            ];
+
+            $bib = $ticket?->bibNumber ?? $r->bibNumber ?? null;
+
+            $method = $payment?->paymentType
+                ?? $payment?->payment_type
+                ?? $payment?->paymentMethod
+                ?? $payment?->method
+                ?? $payment?->channel
+                ?? ($payment ? 'Midtrans' : ($r->status === 'paid' ? 'Manual / Offline' : null));
 
             return [
-                'id' => $id,
-                'registrationCode' => $r->registrationCode,
-                'name' => optional($p)->fullName ?? optional($u)->name,
-                'email' => optional($u)->email,
-                'bibNumber' => optional($t)->bibNumber,
-                'category' => $c ? $this->km($c->distanceKm) . 'K ' . $c->name : null,
-                'category_id' => (string) $r->category_id,
-                'jerseySize' => $r->jerseySize,
-                'status' => $r->status,
-                'totalAmount' => (int) $r->totalAmount,
-                'kitCollectedAt' => optional(optional($t)->kitCollectedAt)->toIso8601String(),
-                'checkedInAt' => optional(optional($t)->checkedInAt)->toIso8601String(),
-                'createdAt' => optional($r->created_at)->toIso8601String(),
+                'id'               => $id,
+                'registrationCode' => $r->registrationCode ?? $r->code,
+                'bibNumber'        => $bib,
+                'bib'              => $bib,
+                'name'             => $r->fullName ?? $profile?->fullName ?? $user?->name ?? '-',
+                'email'            => $r->email ?? $user?->email ?? '-',
+                'phone'            => $r->phone ?? $profile?->phone ?? null,
+                'nat'              => $natCode ?: 'id',
+                'nationality'      => $natLabel,
+                'category'         => $catLabel,
+                'jerseySize'       => $r->jerseySize ?? $profile?->jerseySize ?? $profile?->jersey_size ?? '-',
+                'status'           => $r->status,
+                'amount'           => $payment?->amount ?? $r->amount ?? null,
+                'rate'             => $r->rate ?? ($natCode === 'id' || ! $natCode ? 'Local' : 'International'),
+                'paymentMethod'    => $method,
+                'paidAt'           => $payment?->paidAt ?? $r->paidAt ?? null,
+                'kitCollectedAt'   => $ticket?->kitCollectedAt ?? $r->kitCollectedAt ?? null,
+                'kitCollectedBy'   => $ticket?->kitCollectedBy ?? $r->kitCollectedBy ?? null,
+                'checkedInAt'      => $ticket?->checkedInAt ?? $r->checkedInAt ?? null,
+                'emergencyContact' => $em,
+                'createdAt'        => $r->created_at,
             ];
-        })->values();
+        });
 
         return response()->json([
-            'success' => true,
-            'message' => 'OK',
             'data' => $data,
             'meta' => [
-                'page' => $page->currentPage(),
-                'limit' => $page->perPage(),
-                'total' => $page->total(),
-                'last_page' => $page->lastPage(),
+                'page'      => $paginated->currentPage(),
+                'last_page' => $paginated->lastPage(),
+                'total'     => $paginated->total(),
+                'limit'     => $paginated->perPage(),
             ],
         ]);
     }
 
-        private function fail(string $message, int $status, array $extra = [])
+    private function fail(string $message, int $status, array $extra = [])
     {
         return response()->json(array_merge(['success' => false, 'message' => $message], $extra), $status);
     }
@@ -122,23 +199,22 @@ class OrganizerController extends Controller
     public function scan(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'qrToken' => 'required_without:bibNumber|nullable|string|max:100',
+            'qrToken'   => 'required_without:bibNumber|nullable|string|max:100',
             'bibNumber' => 'required_without:qrToken|nullable|string|max:20',
-            'event_id' => 'required_with:bibNumber|nullable|string',
-            'mode' => 'nullable|in:kit,checkin',
+            'event_id'  => 'required_with:bibNumber|nullable|string',
+            'mode'      => 'nullable|in:kit,checkin',
         ]);
         if ($validator->fails()) {
             return response()->json([
                 'success' => false,
                 'message' => 'Validation error',
-                'errors' => $validator->errors(),
+                'errors'  => $validator->errors(),
             ], 400);
         }
 
         $d = $validator->validated();
         $isKit = ($d['mode'] ?? 'kit') === 'kit';
 
-        // QR token, atau nomor BIB manual sebagai cadangan di race day
         $ticket = ! empty($d['qrToken'])
             ? Ticket::where('qrToken', $d['qrToken'])->first()
             : Ticket::where('event_id', $d['event_id'])->where('bibNumber', $d['bibNumber'])->first();
@@ -165,14 +241,13 @@ class OrganizerController extends Controller
         [$at, $by] = $isKit ? ['kitCollectedAt', 'kitCollectedBy'] : ['checkedInAt', 'checkedInBy'];
         $staff = $request->user()->name;
 
-        // Atomik: hanya satu scan yang berhasil mengisi waktu (QR hanya bisa dipakai sekali)
         $changed = Ticket::where('_id', $ticket->getKey())->whereNull($at)->update([$at => now(), $by => $staff]);
         $fresh = $ticket->fresh();
 
         $data = [
-            'bibNumber' => $fresh->bibNumber,
-            'name' => $name,
-            'mode' => $isKit ? 'kit' : 'checkin',
+            'bibNumber'  => $fresh->bibNumber,
+            'name'       => $name,
+            'mode'       => $isKit ? 'kit' : 'checkin',
             'recordedAt' => optional($fresh->{$at})->toIso8601String(),
             'recordedBy' => $fresh->{$by},
         ];
@@ -184,7 +259,7 @@ class OrganizerController extends Controller
         return response()->json([
             'success' => true,
             'message' => $isKit ? 'Race kit tercatat' : 'Check-in berhasil',
-            'data' => $data,
+            'data'    => $data,
         ]);
     }
 
@@ -218,33 +293,333 @@ class OrganizerController extends Controller
             })->sum('amount');
 
         $categories = $cats->map(function ($c) use ($paid, $regs) {
-        $id = (string) $c->getKey();
+            $id = (string) $c->getKey();
 
-        return [
-            'id' => $id,
-            'name' => $this->km($c->distanceKm) . 'K ' . $c->name,
-            'quota' => (int) $c->quota,
-            'registered' => $regs->where('category_id', $id)->count(),
-            'paid' => $paid->where('category_id', $id)->count(),
-            'slotsAvailable' => (int) $c->slotsAvailable,
+            return [
+                'id'             => $id,
+                'name'           => $this->km($c->distanceKm) . 'K ' . $c->name,
+                'quota'          => (int) $c->quota,
+                'registered'     => $regs->where('category_id', $id)->count(),
+                'paid'           => $paid->where('category_id', $id)->count(),
+                'slotsAvailable' => (int) $c->slotsAvailable,
             ];
         })->values();
+
+        // 5 pendaftar terbaru untuk tabel Recent registrations di Dashboard
+        $recentSlice = $regs->sortByDesc('created_at')->take(5)->values();
+        $catMap = $cats->keyBy(fn ($c) => (string) $c->getKey());
+        $recentUserIds = $recentSlice->pluck('user_id')->map(fn ($id) => (string) $id)->filter()->all();
+        $recentRegIds = $recentSlice->map(fn ($r) => (string) $r->getKey())->all();
+
+        $recentUsers = User::whereIn('_id', $this->idVariants($recentUserIds))->get()->keyBy(fn ($u) => (string) $u->getKey());
+        $recentProfiles = Profile::whereIn('user_id', $this->idVariants($recentUserIds))->get()->keyBy(fn ($p) => (string) $p->user_id);
+        $recentTickets = Ticket::whereIn('registration_id', $this->idVariants($recentRegIds))->get()->keyBy(fn ($t) => (string) $t->registration_id);
+
+        $recentRegistrations = $recentSlice->map(function ($r) use ($catMap, $recentUsers, $recentProfiles, $recentTickets) {
+            $rid = (string) $r->getKey();
+            $cat = $catMap->get((string) $r->category_id);
+            $u = $recentUsers->get((string) $r->user_id);
+            $p = $recentProfiles->get((string) $r->user_id);
+            $t = $recentTickets->get($rid);
+
+            return [
+                'id'         => $rid,
+                'name'       => $r->fullName ?? $p?->fullName ?? $u?->name ?? '-',
+                'email'      => $r->email ?? $u?->email ?? '-',
+                'bib'        => $t?->bibNumber ?? $r->bibNumber ?? null,
+                'category'   => $cat ? ($this->km($cat->distanceKm) . 'K ' . $cat->name) : '-',
+                'registered' => optional($r->created_at)->diffForHumans() ?? '-',
+                'paid'       => $r->status === 'paid',
+                'kit'        => (bool) ($t?->kitCollectedAt),
+            ];
+        })->values();
+
+        $pendingQuals = \App\Models\Qualification::whereIn('event_id', $this->idVariants([$eid]))
+            ->where('status', 'pending')
+            ->get();
+        $oldestQual = $pendingQuals->min('created_at');
 
         return response()->json([
             'success' => true,
             'message' => 'OK',
-            'data' => [
-                'event' => ['id' => $eid, 'name' => $event->name, 'status' => $event->status],
-                'totalRegistrations' => $paid->count() + $pending->count(),
-                'paid' => $paid->count(),
-                'pending' => $pending->count(),
-                'quota' => (int) $cats->sum('quota'),
-                'quotaRemaining' => (int) $cats->sum('slotsAvailable'),
-                'revenue' => $revenue,
-                'kitCollected' => Ticket::where('event_id', $eid)->whereNotNull('kitCollectedAt')->count(),
-                'checkedIn' => Ticket::where('event_id', $eid)->whereNotNull('checkedInAt')->count(),
-                'categories' => $categories,
+            'data'    => [
+                'event'               => ['id' => $eid, 'name' => $event->name, 'status' => $event->status],
+                'totalRegistrations'  => $paid->count() + $pending->count(),
+                'paid'                => $paid->count(),
+                'pending'             => $pending->count(),
+                'quota'               => (int) $cats->sum('quota'),
+                'quotaRemaining'      => (int) $cats->sum('slotsAvailable'),
+                'revenue'             => $revenue,
+                'kitCollected'        => Ticket::where('event_id', $eid)->whereNotNull('kitCollectedAt')->count(),
+                'checkedIn'           => Ticket::where('event_id', $eid)->whereNotNull('checkedInAt')->count(),
+                'categories'          => $categories,
+                'recentRegistrations' => $recentRegistrations,
+                'pendingQualifications'     => $pendingQuals->count(),
+                'oldestQualificationDays' => $oldestQual ? (int) floor(\Carbon\Carbon::parse($oldestQual)->diffInDays(now())) : 0,
             ],
+        ]);
+    }
+
+    // POST /organizer/events/{eventId}/registrations
+    public function storeRegistration(Request $request, string $eventId)
+    {
+        $data = $request->validate([
+            'name'        => 'required|string|max:120',
+            'email'       => 'required|email',
+            'phone'       => 'nullable|string|max:30',
+            'nationality' => 'nullable|string|max:5',
+            'category_id' => 'required|string',
+            'jersey_size' => 'required|in:XS,S,M,L,XL,XXL',
+        ]);
+
+        $event = RaceEvent::findOrFail($eventId);
+        $category = RaceCategory::findOrFail($data['category_id']);
+        $eid = (string) $event->getKey();
+        $cid = (string) $category->getKey();
+
+        $user = User::firstOrCreate(
+            ['email' => strtolower($data['email'])],
+            [
+                'name'     => $data['name'],
+                'password' => bcrypt(Str::random(16)),
+                'role'     => 'participant',
+            ]
+        );
+
+        // Hitung BIB berikutnya dari koleksi Ticket
+        $lastBib = Ticket::where('event_id', $eid)->max('bibNumber');
+        $nextBib = $lastBib ? (string) ((int) $lastBib + 1) : '1001';
+
+        $reg = Registration::create([
+            'event_id'         => $eid,
+            'category_id'      => $cid,
+            'user_id'          => (string) $user->getKey(),
+            'registrationCode' => 'NTS-' . date('y') . '-' . strtoupper(Str::random(6)),
+            'fullName'         => $data['name'],
+            'email'            => strtolower($data['email']),
+            'phone'            => $data['phone'] ?? null,
+            'nationality'      => $data['nationality'] ?? 'id',
+            'jerseySize'       => $data['jersey_size'],
+            'status'           => 'paid',
+            'paidAt'           => now(),
+        ]);
+
+        Ticket::create([
+            'event_id'        => $eid,
+            'category_id'     => $cid,
+            'registration_id' => (string) $reg->getKey(),
+            'user_id'         => (string) $user->getKey(),
+            'bibNumber'       => $nextBib,
+            'qrToken'         => 'QR-' . strtoupper(Str::random(12)),
+        ]);
+
+        return response()->json([
+            'message' => 'Participant added.',
+            'data'    => $reg,
+        ], 201);
+    }
+
+    // PUT /organizer/registrations/{id}
+    public function updateRegistration(Request $request, string $id)
+    {
+        $data = $request->validate([
+            'full_name'       => 'required|string|max:120',
+            'phone'           => 'nullable|string|max:30',
+            'nationality'     => 'nullable|string|max:5',
+            'jersey_size'     => 'required|in:XS,S,M,L,XL,XXL',
+            'em_name'         => 'nullable|string|max:120',
+            'em_relationship' => 'nullable|string|max:60',
+            'em_phone'        => 'nullable|string|max:30',
+        ]);
+
+        $reg = Registration::findOrFail($id);
+        $reg->update([
+            'fullName'         => $data['full_name'],
+            'phone'            => $data['phone'] ?? null,
+            'nationality'      => $data['nationality'] ?? 'id',
+            'jerseySize'       => $data['jersey_size'],
+            'emergencyContact' => [
+                'name'         => $data['em_name'] ?? null,
+                'relationship' => $data['em_relationship'] ?? null,
+                'phone'        => $data['em_phone'] ?? null,
+            ],
+        ]);
+
+        return response()->json([
+            'message' => 'Participant updated.',
+            'data'    => $reg,
+        ]);
+    }
+
+    // POST /organizer/registrations/{id}/email
+    public function emailRegistration(Request $request, string $id)
+    {
+        $data = $request->validate([
+            'subject' => 'required|string|max:200',
+            'message' => 'required|string|max:5000',
+        ]);
+
+        $reg = Registration::findOrFail($id);
+        $to = $reg->email ?? optional(User::find($reg->user_id))->email;
+
+        if (! $to) {
+            return response()->json(['message' => 'Participant has no email address.'], 422);
+        }
+
+        Mail::raw($data['message'], function ($mail) use ($to, $data) {
+            $mail->to($to)->subject($data['subject']);
+        });
+
+        return response()->json(['message' => 'Email sent.']);
+    }
+
+    // GET /organizer/qualifications
+    public function qualifications(Request $request)
+    {
+        $query = \App\Models\Qualification::query();
+
+        if ($eventId = $this->stringParam($request, 'event_id')) {
+            $query->whereIn('event_id', $this->idVariants([$eventId]));
+        }
+        if ($categoryId = $this->stringParam($request, 'category_id')) {
+            $query->whereIn('category_id', $this->idVariants([$categoryId]));
+        }
+
+        // Hitung summary counts sebelum filter status & search diterapkan
+        $baseItems = (clone $query)->get();
+        $counts = [
+            'pending'  => $baseItems->where('status', 'pending')->count(),
+            'approved' => $baseItems->where('status', 'approved')->count(),
+            'rejected' => $baseItems->where('status', 'rejected')->count(),
+        ];
+
+        $oldestPending = $baseItems->where('status', 'pending')
+            ->filter(fn ($q) => ! empty($q->created_at))
+            ->min('created_at');
+        $oldestDays = $oldestPending
+            ? (int) floor(\Carbon\Carbon::parse($oldestPending)->diffInDays(now()))
+            : null;
+
+        if ($status = $this->stringParam($request, 'status')) {
+            if ($status !== 'all') {
+                $query->where('status', $status);
+            }
+        }
+
+        if ($q = $this->stringParam($request, 'q')) {
+            $query->where(function ($sub) use ($q) {
+                $sub->where('claimedRace', 'like', "%{$q}%")
+                    ->orWhere('raceName', 'like', "%{$q}%")
+                    ->orWhere('runnerName', 'like', "%{$q}%")
+                    ->orWhere('registrationCode', 'like', "%{$q}%");
+            });
+        }
+
+        $limit = min(200, max(1, (int) $request->query('limit', 20)));
+        $paginated = $query->orderByDesc('created_at')->paginate($limit);
+        $items = collect($paginated->items());
+
+        $regIds = $items->map(fn ($q) => (string) ($q->registration_id ?? ''))->filter()->unique()->values()->all();
+        $catIds = $items->map(fn ($q) => (string) ($q->category_id ?? ''))->filter()->unique()->values()->all();
+        $userIds = $items->map(fn ($q) => (string) ($q->user_id ?? ''))->filter()->unique()->values()->all();
+
+        $regs = Registration::whereIn('_id', $this->idVariants($regIds))->get()->keyBy(fn ($r) => (string) $r->getKey());
+        $cats = RaceCategory::whereIn('_id', $this->idVariants($catIds))->get()->keyBy(fn ($c) => (string) $c->getKey());
+        $users = User::whereIn('_id', $this->idVariants($userIds))->get()->keyBy(fn ($u) => (string) $u->getKey());
+        $profiles = Profile::whereIn('user_id', $this->idVariants($userIds))->get()->keyBy(fn ($p) => (string) $p->user_id);
+        $tickets = Ticket::whereIn('registration_id', $this->idVariants($regIds))->get()->keyBy(fn ($t) => (string) $t->registration_id);
+
+        $data = $items->map(function ($item) use ($regs, $cats, $users, $profiles, $tickets) {
+            $rid = (string) ($item->registration_id ?? '');
+            $cid = (string) ($item->category_id ?? '');
+            $uid = (string) ($item->user_id ?? '');
+
+            $reg = $regs->get($rid);
+            $cat = $cats->get($cid ?: (string) ($reg?->category_id ?? ''));
+            $user = $users->get($uid ?: (string) ($reg?->user_id ?? ''));
+            $profile = $profiles->get($uid ?: (string) ($reg?->user_id ?? ''));
+            $ticket = $tickets->get($rid);
+
+            $catLabel = '-';
+            if ($cat) {
+                $prefix = $cat->distanceKm ? $this->km($cat->distanceKm) . 'K' : '';
+                $catLabel = ($prefix && ! str_starts_with($cat->name, $prefix))
+                    ? "{$prefix} {$cat->name}"
+                    : $cat->name;
+            }
+
+            $proofPath = $item->proofUrl ?? $item->proofPath ?? $item->proof_path ?? null;
+            $proofUrl = $proofPath && ! str_starts_with($proofPath, 'http')
+                ? asset('storage/' . ltrim($proofPath, '/'))
+                : $proofPath;
+
+            return [
+                'id'                => (string) $item->getKey(),
+                'registrationCode'  => $reg?->registrationCode ?? $item->registrationCode ?? '-',
+                'bibNumber'         => $ticket?->bibNumber ?? $reg?->bibNumber ?? '-',
+                'runnerName'        => $reg?->fullName ?? $profile?->fullName ?? $user?->name ?? '-',
+                'category'          => $catLabel,
+                'requirement'       => $cat?->qualificationRequirement ?? $cat?->qualification_requirement ?? null,
+                'cutoffDate'        => $cat?->qualificationCutoff ?? null,
+                'claimedRace'       => $item->claimedRace ?? $item->raceName ?? '-',
+                'claimedDistance'   => $item->claimedDistance ?? $item->distanceKm ?? '-',
+                'claimedRaceDate'   => $item->claimedRaceDate ?? $item->raceDate ?? null,
+                'claimedFinishTime' => $item->claimedFinishTime ?? $item->finishTime ?? '-',
+                'claimedBib'        => $item->claimedBib ?? $item->raceBib ?? '-',
+                'resultUrl'         => $item->resultUrl ?? null,
+                'proofUrl'          => $proofUrl,
+                'proofName'         => $item->proofName ?? ($proofPath ? basename($proofPath) : null),
+                'proofSize'         => $item->proofSize ?? null,
+                'status'            => $item->status ?? 'pending',
+                'note'              => $item->note ?? $item->reviewNote ?? null,
+                'submittedAt'       => $item->created_at,
+            ];
+        });
+
+        return response()->json([
+            'data' => $data,
+            'meta' => [
+                'page'       => $paginated->currentPage(),
+                'last_page'  => $paginated->lastPage(),
+                'total'      => $paginated->total(),
+                'limit'      => $paginated->perPage(),
+                'counts'     => $counts,
+                'oldestDays' => $oldestDays,
+            ],
+        ]);
+    }
+
+    // PATCH /organizer/qualifications/{id}
+    public function reviewQualification(Request $request, string $id)
+    {
+        $data = $request->validate([
+            'decision' => 'required|in:approve,reject',
+            'note'     => 'nullable|string|max:1000',
+        ]);
+
+        if ($data['decision'] === 'reject' && empty(trim((string) ($data['note'] ?? '')))) {
+            return response()->json(['message' => 'Review note is required when rejecting.'], 422);
+        }
+
+        $qual = \App\Models\Qualification::findOrFail($id);
+        $newStatus = $data['decision'] === 'approve' ? 'approved' : 'rejected';
+
+        $qual->update([
+            'status'     => $newStatus,
+            'note'       => $data['note'] ?? null,
+            'reviewedAt' => now(),
+            'reviewedBy' => (string) $request->user()->getKey(),
+        ]);
+
+        // Ikut perbarui status kualifikasi di Registration jika ada
+        if ($qual->registration_id) {
+            Registration::whereIn('_id', $this->idVariants([(string) $qual->registration_id]))
+                ->update(['qualificationStatus' => $newStatus]);
+        }
+
+        return response()->json([
+            'message' => $newStatus === 'approved' ? 'Qualification approved.' : 'Qualification rejected.',
+            'data'    => $qual->fresh(),
         ]);
     }
 }
