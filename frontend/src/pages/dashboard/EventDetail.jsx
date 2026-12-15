@@ -140,7 +140,7 @@ export default function EventDetail() {
 
       {/* Hero & Event Summary Card */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="relative h-56 sm:h-72 bg-gradient-to-br from-[#183626] to-gray-900">
+        <div className="relative aspect-[3/1] w-full overflow-hidden rounded-2xl bg-emerald-950">
           {event.bannerUrl && (
             <img
               src={event.bannerUrl}

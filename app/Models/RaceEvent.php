@@ -27,12 +27,13 @@ class RaceEvent extends Model
         'bannerUrl',
         'status',
         'bibSequence',
-        'kitDate', 
-        'kitStartTime', 
-        'kitEndTime', 
-        'kitVenue', 
-        'kitAddress', 
+        'kitDate',
+        'kitStartTime',
+        'kitEndTime',
+        'kitVenue',
+        'kitAddress',
         'kitMapUrl',
+        'bannerPath',
     ];
 
     protected $casts = [
@@ -58,5 +59,16 @@ class RaceEvent extends Model
         if ($quotaTotal > 0 && $slotsLeft <= $quotaTotal * 0.25)
             return 'spots_left';
         return 'open';
+    }
+
+    protected $appends = ['bannerUrl'];
+
+    public function getBannerUrlAttribute($value)
+    {
+        $raw = $value ?? ($this->attributes['bannerUrl'] ?? null);
+        if ($raw && str_starts_with($raw, '/storage/')) {
+            return rtrim(config('app.url'), '/') . $raw;
+        }
+        return $raw;
     }
 }

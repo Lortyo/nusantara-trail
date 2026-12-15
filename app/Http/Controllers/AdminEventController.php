@@ -8,6 +8,7 @@ use App\Models\Registration;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Storage;
 
 class AdminEventController extends Controller
 {
@@ -29,7 +30,7 @@ class AdminEventController extends Controller
             'registrationCloseAt' => 'nullable|required_with:registrationOpenAt|date|after:registrationOpenAt|before_or_equal:eventDate',
             'transferDeadline' => 'nullable|date',
             'categoryChangeDeadline' => 'nullable|date',
-            'bannerUrl' => 'nullable|url',
+            'banner' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', // 5120 KB = 5 MB            'remove_banner' => 'nullable|boolean',
             'kitDate' => 'nullable|required_with:kitStartTime,kitEndTime,kitVenue|date',
             'kitStartTime' => 'nullable|required_with:kitDate,kitEndTime,kitVenue|date_format:H:i',
             'kitEndTime' => 'nullable|required_with:kitDate,kitStartTime,kitVenue|date_format:H:i|after:kitStartTime',
@@ -52,6 +53,39 @@ class AdminEventController extends Controller
             $slug = $base . '-' . Str::lower(Str::random(4));
         }
         return $slug;
+    }
+
+    private function messages(): array
+    {
+        return [
+            'banner.image' => 'The banner must be an image (JPG, PNG or WebP).',
+            'banner.mimes' => 'The banner must be a JPG, PNG or WebP file.',
+            'banner.max' => 'The banner must be 5 MB or smaller.',
+            'banner.uploaded' => 'The banner could not be uploaded. Try a smaller file (max 5 MB).',
+        ];
+    }
+
+    private function handleBanner(Request $request, array &$data, ?RaceEvent $event = null): void
+    {
+        unset($data['banner'], $data['remove_banner']);
+
+        if ($request->hasFile('banner')) {
+            $this->deleteBanner($event);
+            $path = $request->file('banner')->store('event-banners', 'public');
+            $data['bannerPath'] = $path;
+            $data['bannerUrl'] = '/storage/' . $path;
+        } elseif ($request->boolean('remove_banner')) {
+            $this->deleteBanner($event);
+            $data['bannerPath'] = null;
+            $data['bannerUrl'] = null;
+        }
+    }
+
+    private function deleteBanner(?RaceEvent $event): void
+    {
+        if ($event && $event->bannerPath) {
+            Storage::disk('public')->delete($event->bannerPath);
+        }
     }
 
     private function editData(RaceEvent $event): array
@@ -134,7 +168,9 @@ class AdminEventController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate($this->rules());
+        $data = $request->validate($this->rules(), $this->messages());
+        $this->handleBanner($request, $data);
+
         $data['slug'] = $this->makeSlug($data['name']);
         $data['status'] = 'draft';
         $data['bibSequence'] = 0;
@@ -142,31 +178,39 @@ class AdminEventController extends Controller
 
         $event = RaceEvent::create($data);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Event created successfully',
-            'data' => $event
-        ], 201);
-        // return redirect()
-        //     ->route('admin.events.edit', ['id' => (string) $event->getKey(), 'tab' => 'categories'])
-        //     ->with('success', 'Event created. Now add the race categories.');
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Event created successfully',
+                'data' => $event
+            ], 201);
+        }
+
+        return redirect()
+            ->route('admin.events.edit', ['id' => (string) $event->getKey(), 'tab' => 'categories'])
+            ->with('success', 'Event created. Now add the race categories.');
     }
 
     public function update(Request $request, string $id)
     {
         $event = RaceEvent::findOrFail($id);
-        $event->update($request->validate($this->rules()));
+        $data = $request->validate($this->rules(), $this->messages());
+        $this->handleBanner($request, $data, $event);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Event updated successfully',
-            'data' => $event
-        ], 200);
-        // return redirect()
-        //     ->route('admin.events.edit', ['id' => $id, 'tab' => $request->input('tab', 'info')])
-        //     ->with('success', 'Changes saved.');
+        $event->update($data);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Event updated successfully',
+                'data' => $event
+            ], 200);
+        }
+
+        return redirect()
+            ->route('admin.events.edit', ['id' => $id, 'tab' => $request->input('tab', 'info')])
+            ->with('success', 'Changes saved.');
     }
-
     // publish / close / reopen / finish
     public function changeStatus(Request $request, string $id)
     {
@@ -205,6 +249,7 @@ class AdminEventController extends Controller
         }
 
         RaceCategory::where('event_id', $id)->delete();
+        $this->deleteBanner($event);
         $event->delete();
 
         if ($wantsJson) {

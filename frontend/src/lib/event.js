@@ -28,6 +28,16 @@ export function eventState(event, categories = []) {
   return 'open';
 }
 
+export function getImageUrl(url) {
+  if (!url) return '';
+  if (url.startsWith('/storage/')) {
+    const apiBase =
+      import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || 'http://localhost:8000';
+    return `${apiBase}${url}`;
+  }
+  return url;
+}
+
 export const canRegister = (state) => state === 'open' || state === 'spots_left';
 
 export function formatLocation(location) {

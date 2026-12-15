@@ -59,7 +59,7 @@
         <div x-show="tab !== 'categories'" x-cloak class="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6 mt-6 items-start">
 
             <form id="event-form" method="POST"
-                action="{{ $isNew ? route('admin.events.store') : route('admin.events.update', $eventId) }}">
+                action="{{ $isNew ? route('admin.events.store') : route('admin.events.update', $eventId) }} enctype="multipart/form-data">
                 @csrf
                 @unless($isNew) @method('PUT') @endunless
                 <input type="hidden" name="tab" :value="tab">
@@ -106,10 +106,25 @@
                             <textarea name="description" rows="4"
                                 class="inp h-auto py-3">{{ old('description', $event->description) }}</textarea>
                         </div>
-                        <div>
-                            <label class="lbl">Banner image URL</label>
-                            <input class="inp" name="bannerUrl" value="{{ old('bannerUrl', $event->bannerUrl) }}"
-                                placeholder="https://...">
+                        <div x-data="{ preview: @js($event->bannerUrl), remove: false }">
+                            <label class="lbl">Event banner</label>
+                            <div
+                                class="relative h-40 rounded-xl border border-dashed border-[#d8d6cc] bg-[#f8f7f2] overflow-hidden flex items-center justify-center">
+                                <template x-if="preview && !remove"><img :src="preview" alt="Banner preview"
+                                        class="absolute inset-0 w-full h-full object-cover"></template>
+                                <p x-show="!preview || remove" class="text-sm text-gray-500 px-4 text-center">No banner yet.
+                                    JPG, PNG or WebP, max 2 MB. Recommended 1600 × 900.</p>
+                            </div>
+                            <div class="flex items-center gap-4 mt-3">
+                                <input type="file" name="banner" accept="image/jpeg,image/png,image/webp"
+                                    class="text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-[#eeeee9] file:px-4 file:py-2 file:font-semibold"
+                                    @change="const f = $event.target.files[0]; if (f) { preview = URL.createObjectURL(f); remove = false; }">
+                                @if($event->bannerUrl)
+                                    <label class="flex items-center gap-2 text-sm text-gray-600">
+                                        <input type="checkbox" name="remove_banner" value="1" x-model="remove"> Remove banner
+                                    </label>
+                                @endif
+                            </div>
                         </div>
                         <div class="grid grid-cols-2 gap-5">
                             <div>

@@ -110,22 +110,30 @@ function toForm(e) {
   };
 }
 
-function toPayload(f) {
-  return {
-    name: f.name,
-    eventDate: f.eventDate,
-    startTime: f.startTime,
-    location: { venue: f.venue, city: f.city, province: f.province },
+function toFormData(f, bannerFile, removeBanner, isUpdate = false) {
+  const fd = new FormData();
+
+  if (isUpdate) {
+    fd.append('_method', 'PUT');
+  }
+
+  fd.append('name', f.name);
+  fd.append('eventDate', f.eventDate);
+  fd.append('startTime', f.startTime);
+  fd.append('location[venue]', f.venue);
+  fd.append('location[city]', f.city);
+  fd.append('location[province]', f.province);
+  fd.append('timezone', f.timezone);
+  fd.append('currency', f.currency || 'IDR');
+
+  const optionalFields = {
     description: nul(f.description),
     organizer: nul(f.organizer),
     contactEmail: nul(f.contactEmail),
-    timezone: f.timezone,
-    currency: f.currency || 'IDR',
     registrationOpenAt: fromInputDateTime(f.registrationOpenAt),
     registrationCloseAt: fromInputDateTime(f.registrationCloseAt),
     transferDeadline: fromInputDateTime(f.transferDeadline),
     categoryChangeDeadline: fromInputDateTime(f.categoryChangeDeadline),
-    bannerUrl: nul(f.bannerUrl),
     kitDate: nul(f.kitDate),
     kitStartTime: nul(f.kitStartTime),
     kitEndTime: nul(f.kitEndTime),
@@ -133,6 +141,20 @@ function toPayload(f) {
     kitAddress: nul(f.kitAddress),
     kitMapUrl: nul(f.kitMapUrl),
   };
+
+  Object.entries(optionalFields).forEach(([key, val]) => {
+    if (val !== null) {
+      fd.append(key, val);
+    }
+  });
+
+  if (bannerFile) {
+    fd.append('banner', bannerFile);
+  } else if (removeBanner) {
+    fd.append('remove_banner', '1');
+  }
+
+  return fd;
 }
 
 const inputBaseClass =
@@ -172,6 +194,20 @@ export default function EventForm() {
   const [saving, setSaving] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
+  const [bannerFile, setBannerFile] = useState(null);
+  const [bannerPreview, setBannerPreview] = useState('');
+  const [removeBanner, setRemoveBanner] = useState(false);
+
+  // Helper agar path '/storage/...' otomatis mengarah ke URL backend Laravel
+  const resolveImageUrl = (url) => {
+    if (!url) return '';
+    if (url.startsWith('/storage/')) {
+      const apiBase = import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || 'http://localhost:8000';
+      return `${apiBase}${url}`;
+    }
+    return url;
+  };
+
   const loadEvent = () => {
     if (isNew) return;
     organizerAPI
@@ -180,6 +216,9 @@ export default function EventForm() {
         const ev = res.data.event;
         const categories = res.data.categories ?? ev.categories ?? [];
         setForm(toForm(ev));
+        setBannerFile(null);
+        setRemoveBanner(false);
+        setBannerPreview(resolveImageUrl(ev.bannerUrl));
         setMeta({
           status: ev.status ?? 'draft',
           slug: ev.slug ?? '',
@@ -221,11 +260,11 @@ export default function EventForm() {
     setErrors({});
     try {
       if (isNew) {
-        const res = await eventsAPI.create(toPayload(form));
+        const res = await eventsAPI.create(toFormData(form, bannerFile, false, false));
         toast.success('Event created. Now add the race categories.');
         navigate(`/organizer/events/${getId(res.data)}?tab=categories`, { replace: true });
       } else {
-        await eventsAPI.update(id, toPayload(form));
+        await eventsAPI.update(id, toFormData(form, bannerFile, removeBanner, true));
         toast.success('Event saved.');
         loadEvent();
       }
@@ -273,11 +312,11 @@ export default function EventForm() {
   // Checklist kesiapan lomba ("Ready for the start line")
   const infoComplete = Boolean(
     form.name.trim() &&
-      form.eventDate &&
-      form.startTime &&
-      form.venue.trim() &&
-      form.city.trim() &&
-      form.province.trim()
+    form.eventDate &&
+    form.startTime &&
+    form.venue.trim() &&
+    form.city.trim() &&
+    form.province.trim()
   );
   const datesComplete = Boolean(form.registrationOpenAt && form.registrationCloseAt);
   const categoriesCount = meta.categoriesCount;
@@ -300,14 +339,14 @@ export default function EventForm() {
 
   const tabs = isNew
     ? [
-        { key: 'info', label: 'Info' },
-        { key: 'settings', label: 'Settings' },
-      ]
+      { key: 'info', label: 'Info' },
+      { key: 'settings', label: 'Settings' },
+    ]
     : [
-        { key: 'info', label: 'Info' },
-        { key: 'categories', label: 'Categories' },
-        { key: 'settings', label: 'Settings' },
-      ];
+      { key: 'info', label: 'Info' },
+      { key: 'categories', label: 'Categories' },
+      { key: 'settings', label: 'Settings' },
+    ];
 
   return (
     <div>
@@ -363,11 +402,10 @@ export default function EventForm() {
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`-mb-px border-b-2 pb-3 text-sm font-semibold transition-colors ${
-                isActive
-                  ? 'border-emerald-800 text-emerald-800'
-                  : 'border-transparent text-stone-500 hover:text-stone-900'
-              }`}
+              className={`-mb-px border-b-2 pb-3 text-sm font-semibold transition-colors ${isActive
+                ? 'border-emerald-800 text-emerald-800'
+                : 'border-transparent text-stone-500 hover:text-stone-900'
+                }`}
             >
               {t.label}
             </button>
@@ -464,15 +502,55 @@ export default function EventForm() {
                     />
                   </FormField>
 
-                  <FormField label="Banner image URL" error={getErr('bannerUrl')}>
-                    <input
-                      type="url"
-                      name="bannerUrl"
-                      placeholder="https://..."
-                      value={form.bannerUrl}
-                      onChange={onChange}
-                      className={inputBaseClass}
-                    />
+                  <FormField label="Event banner" error={getErr('banner')}>
+                    <div className="relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-xl border border-dashed border-[#d8d6cc] bg-[#f8f7f2]">
+                      {bannerPreview && !removeBanner ? (
+                        <img
+                          src={bannerPreview}
+                          alt="Banner preview"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <p className="px-4 text-center text-sm text-stone-500">
+                          No banner yet. JPG, PNG or WebP, max 5 MB. Recommended 1500 × 500.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-4">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 5 * 1024 * 1024) {
+                            setErrors((er) => ({ ...er, banner: 'Ukuran file maksimal 5 MB.' }));
+                            e.target.value = '';
+                            return;
+                          }
+                          setBannerFile(file);
+                          setBannerPreview(URL.createObjectURL(file));
+                          setRemoveBanner(false);
+                          setErrors((er) => ({ ...er, banner: undefined }));
+                        }}
+                        className="text-sm text-stone-600 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-[#eeeee9] file:px-4 file:py-2 file:font-semibold file:text-stone-800 hover:file:bg-[#e2e1da]"
+                      />
+
+                      {(bannerPreview || form.bannerUrl) && (
+                        <label className="flex cursor-pointer items-center gap-2 text-sm text-stone-600">
+                          <input
+                            type="checkbox"
+                            checked={removeBanner}
+                            onChange={(e) => {
+                              setRemoveBanner(e.target.checked);
+                              if (e.target.checked) setBannerFile(null);
+                            }}
+                          />
+                          Remove banner
+                        </label>
+                      )}
+                    </div>
                   </FormField>
 
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
@@ -706,11 +784,10 @@ export default function EventForm() {
                       type="button"
                       disabled={updatingStatus}
                       onClick={() => handleStatusAction(action)}
-                      className={`mt-3 w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:opacity-60 ${
-                        variant === 'primary'
-                          ? 'bg-emerald-900 text-white hover:bg-emerald-950'
-                          : 'border border-[#d6d3c9] bg-white text-stone-800 hover:bg-[#f8f7f2]'
-                      }`}
+                      className={`mt-3 w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:opacity-60 ${variant === 'primary'
+                        ? 'bg-emerald-900 text-white hover:bg-emerald-950'
+                        : 'border border-[#d6d3c9] bg-white text-stone-800 hover:bg-[#f8f7f2]'
+                        }`}
                     >
                       {label}
                     </button>
@@ -725,9 +802,8 @@ export default function EventForm() {
                 {readinessChecks.map((item) => (
                   <li
                     key={item.label}
-                    className={`flex items-center gap-2.5 ${
-                      item.ok ? 'text-stone-900' : 'text-stone-400'
-                    }`}
+                    className={`flex items-center gap-2.5 ${item.ok ? 'text-stone-900' : 'text-stone-400'
+                      }`}
                   >
                     {item.ok ? (
                       <CheckCircle weight="fill" className="h-5 w-5 shrink-0 text-emerald-800" />
