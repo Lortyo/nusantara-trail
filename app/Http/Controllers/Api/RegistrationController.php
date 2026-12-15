@@ -148,40 +148,88 @@ class RegistrationController extends Controller
             ],
         ], 201);
     }
-
     // GET /registrations/my
     public function my(Request $request)
     {
         $uid = (string) $request->user()->getKey();
         $regs = Registration::where('user_id', $uid)->orderBy('created_at', 'desc')->get();
+        $regIds = $regs->map(fn ($r) => (string) $r->getKey())->all();
 
         $events = RaceEvent::whereIn('_id', $regs->pluck('event_id')->unique()->all())->get()
             ->keyBy(fn ($e) => (string) $e->getKey());
         $cats = RaceCategory::whereIn('_id', $regs->pluck('category_id')->unique()->all())->get()
             ->keyBy(fn ($c) => (string) $c->getKey());
-        $tickets = Ticket::whereIn('registration_id', $regs->map(fn ($r) => (string) $r->getKey())->all())->get()
-            ->keyBy('registration_id');
+        $tickets = Ticket::whereIn('registration_id', $regIds)->get()
+            ->keyBy(fn ($t) => (string) $t->registration_id);
+        $payments = Payment::whereIn('registration_id', $regIds)
+            ->where('status', 'settlement')
+            ->orderByDesc('created_at')
+            ->get()
+            ->groupBy(fn ($p) => (string) $p->registration_id)
+            ->map->first();
+        $allQuals = Qualification::where('user_id', $uid)->get();
+        $quals = $allQuals->groupBy(fn ($q) => (string) $q->category_id)->map->first();
+        $qualsByEvent = $allQuals->groupBy(fn ($q) => (string) $q->event_id);
+        
 
-        $data = $regs->map(function ($r) use ($events, $cats, $tickets) {
+        $data = $regs->map(function ($r) use ($events, $cats, $tickets, $payments, $quals, $qualsByEvent) {
             $id = (string) $r->getKey();
+            $eid = (string) $r->event_id;
             $cat = $cats[(string) $r->category_id] ?? null;
+            $ticket = $tickets[$id] ?? null;
+            $payment = $payments[$id] ?? null;
+            $method = $payment?->paymentType
+                ?? $payment?->payment_type
+                ?? $payment?->paymentMethod
+                ?? $payment?->method
+                ?? $payment?->channel
+                ?? $r->paymentMethod
+                ?? ($payment ? 'Midtrans' : ($r->status === 'paid' ? 'Manual / Offline' : null));
+            $qual = $quals[(string) $r->category_id] ?? null;
+            $catLabel = null;
+            if ($cat) {
+                $prefix = $this->km($cat->distanceKm) . 'K';
+                $catLabel = str_starts_with($cat->name, $prefix) ? $cat->name : "{$prefix} {$cat->name}";
+            }
+
+            $needsQual = (bool) data_get($cat, 'qualification.required');
+            $qualified = $needsQual
+                ? ($qual?->status === 'approved')
+                : in_array($r->status, ['paid', 'completed'], true);
+
+            $eventQualMap = ($qualsByEvent[$eid] ?? collect())
+                ->mapWithKeys(fn ($q) => [(string) $q->category_id => [
+                    'status' => $q->status,
+                    'note'   => $q->reviewNote,
+                ]]);
 
             return [
-                'id' => $id,
+                'id'               => $id,
                 'registrationCode' => $r->registrationCode,
-                'status' => $r->status,
-                'event' => optional($events[(string) $r->event_id] ?? null)->name,
-                'event_id' => (string) $r->event_id,
-                'category' => $cat ? $this->km($cat->distanceKm) . 'K' : null,
-                'totalAmount' => (int) $r->totalAmount,
-                'expiresAt' => optional($r->expiresAt)->toIso8601String(),
-                'bibNumber' => optional($tickets[$id] ?? null)->bibNumber,
+                'status'           => $r->status,
+                'process'          => 'REGISTER',
+                'event'            => optional($events[$eid] ?? null)->name,
+                'event_id'         => $eid,
+                'category'         => $catLabel,
+                'jerseySize'       => $r->jerseySize,
+                'totalAmount'      => (int) $r->totalAmount,
+                'expiresAt'        => optional($r->expiresAt)->toIso8601String(),
+                'bibNumber'        => $ticket?->bibNumber,
+                'qualified'        => $qualified,
+                'qualifications'   => $eventQualMap,
+                'kitCollected'     => (bool) $ticket?->kitCollectedAt,
+                'kitCollectedAt'   => optional($ticket?->kitCollectedAt)->toIso8601String(),
+                'checkedIn'        => (bool) $ticket?->checkedInAt,
+                'checkedInAt'      => optional($ticket?->checkedInAt)->toIso8601String(),
+                'invoiceNumber'    => $payment?->orderId ?? $payment?->order_id ?? null,
+                'paymentMethod'    => $method,
+                'paidAt'           => optional($payment?->paidAt ?? $r->paidAt ?? $payment?->updated_at)->toIso8601String(),
+                'qrCode'           => $ticket?->qrToken ? $this->qrDataUri($ticket->qrToken) : null,
             ];
         })->values();
 
         return response()->json(['success' => true, 'message' => 'OK', 'data' => $data]);
     }
-
     // GET /registrations/{id}  (pemilik atau admin)
     public function show(Request $request, string $id)
     {
@@ -195,20 +243,59 @@ class RegistrationController extends Controller
             return $this->fail('Forbidden', 403);
         }
 
+        $rid = (string) $reg->getKey();
         $cat = RaceCategory::find($reg->category_id);
+        $ticket = Ticket::where('registration_id', $rid)->first();
+        $payment = Payment::where('registration_id', $rid)
+            ->where('status', 'settlement')
+            ->latest()
+            ->first();
+        $method = $payment?->paymentType
+            ?? $payment?->payment_type
+            ?? $payment?->paymentMethod
+            ?? $payment?->method
+            ?? $payment?->channel
+            ?? $r->paymentMethod
+            ?? ($payment ? 'Midtrans' : ($rid->status === 'paid' ? 'Manual / Offline' : null));
+        $qual = Qualification::where('user_id', (string) $reg->user_id)
+            ->where('category_id', (string) $reg->category_id)
+            ->first();
+
+        $needsQual = (bool) data_get($cat, 'qualification.required');
+        $qualified = $needsQual
+            ? ($qual?->status === 'approved')
+            : in_array($reg->status, ['paid', 'completed'], true);
+
+        $catLabel = $cat ? $this->km($cat->distanceKm) . 'K ' . $cat->name : 'Race Registration';
 
         return response()->json([
             'success' => true,
             'message' => 'OK',
             'data' => [
-                'id' => (string) $reg->getKey(),
+                'id'               => $rid,
                 'registrationCode' => $reg->registrationCode,
-                'jerseySize' => $reg->jerseySize,
-                'status' => $reg->status,
-                'totalAmount' => (int) $reg->totalAmount,
-                'expiresAt' => optional($reg->expiresAt)->toIso8601String(),
-                'event' => optional(RaceEvent::find($reg->event_id))->name,
-                'category' => $cat ? $this->km($cat->distanceKm) . 'K ' . $cat->name : null,
+                'jerseySize'       => $reg->jerseySize,
+                'status'           => $reg->status,
+                'process'          => 'REGISTER',
+                'totalAmount'      => (int) $reg->totalAmount,
+                'expiresAt'        => optional($reg->expiresAt)->toIso8601String(),
+                'event'            => optional(RaceEvent::find($reg->event_id))->name,
+                'category'         => $catLabel,
+                'bibNumber'        => $ticket?->bibNumber,
+                'qualified'        => $qualified,
+                'kitCollected'     => (bool) $ticket?->kitCollectedAt,
+                'kitCollectedAt'   => optional($ticket?->kitCollectedAt)->toIso8601String(),
+                'checkedIn'        => (bool) $ticket?->checkedInAt,
+                'checkedInAt'      => optional($ticket?->checkedInAt)->toIso8601String(),
+                'invoiceNumber'    => $payment?->orderId ?? $payment?->order_id ?? null,
+                'paymentMethod'    => $method,
+                'paidAt'           => optional($payment?->paidAt ?? $reg->paidAt ?? $payment?->updated_at)->toIso8601String(),
+                'items'            => [
+                    [
+                        'name'   => "{$catLabel} (Jersey {$reg->jerseySize})",
+                        'amount' => (int) $reg->totalAmount,
+                    ],
+                ],
             ],
         ]);
     }
@@ -280,12 +367,14 @@ class RegistrationController extends Controller
     // POST /registrations/{id}/change-category
     public function changeCategory(Request $request, string $id)
     {
-        $validator = Validator::make($request->all(), ['new_category_id' => 'required|string']);
+        $validator = Validator::make($request->all(), [
+            'new_category_id' => 'required|string',
+        ]);
         if ($validator->fails()) {
             return response()->json([
                 'success' => false,
                 'message' => 'Validation error',
-                'errors' => $validator->errors(),
+                'errors'  => $validator->errors(),
             ], 400);
         }
 
@@ -321,10 +410,13 @@ class RegistrationController extends Controller
         }
 
         if (data_get($to, 'qualification.required')) {
-            $approved = Qualification::where('user_id', $uid)
-                ->where('category_id', (string) $to->getKey())->where('status', 'approved')->exists();
-            if (! $approved) {
-                return $this->fail('Kategori tujuan membutuhkan kualifikasi yang sudah disetujui', 403);
+            $alreadyApproved = Qualification::where('user_id', $uid)
+                ->where('category_id', (string) $to->getKey())
+                ->where('status', 'approved')
+                ->exists();
+
+            if (! $alreadyApproved) {
+                return $this->fail('Kategori tujuan membutuhkan kualifikasi yang sudah disetujui admin', 403);
             }
         }
 
@@ -332,50 +424,111 @@ class RegistrationController extends Controller
         $diff = $newPrice - (int) $reg->totalAmount;
         $total = max($diff, 0) + self::ADMIN_FEE;
 
-        // Tahan slot kategori tujuan secara atomik
         $took = RaceCategory::where('_id', $to->getKey())->where('slotsAvailable', '>', 0)->decrement('slotsAvailable');
         if (! $took) {
             return $this->fail('Kuota kategori tujuan habis', 409);
         }
 
         $change = CategoryChange::create([
-            'registration_id' => (string) $reg->getKey(),
-            'user_id' => $uid,
-            'event_id' => (string) $reg->event_id,
+            'registration_id'  => (string) $reg->getKey(),
+            'user_id'          => $uid,
+            'event_id'         => (string) $reg->event_id,
             'from_category_id' => (string) $current->getKey(),
-            'to_category_id' => (string) $to->getKey(),
-            'newPrice' => $newPrice,
-            'priceDifference' => $diff,
-            'adminFee' => self::ADMIN_FEE,
-            'total' => $total,
-            'status' => $total > 0 ? 'pending_payment' : 'completed',
-            'expiresAt' => now()->addMinutes(self::HOLD_MINUTES),
+            'to_category_id'   => (string) $to->getKey(),
+            'newPrice'         => $newPrice,
+            'priceDifference'  => $diff,
+            'adminFee'         => self::ADMIN_FEE,
+            'total'            => $total,
+            'status'           => $total > 0 ? 'pending_payment' : 'completed',
+            'expiresAt'        => now()->addMinutes(self::HOLD_MINUTES),
         ]);
 
         if ($total > 0) {
             return response()->json([
                 'success' => false,
                 'message' => 'Ada selisih biaya yang harus dibayar',
-                'errors' => ['difference' => $total],
-                'data' => [
+                'errors'  => ['difference' => $total],
+                'data'    => [
                     'change_id' => (string) $change->getKey(),
-                    'total' => $total,
+                    'total'     => $total,
                     'expiresAt' => $change->expiresAt->toIso8601String(),
                 ],
             ], 402);
         }
 
-        // Tanpa biaya tambahan: pindah langsung, slot kategori lama dikembalikan
         RaceCategory::where('_id', $current->getKey())->increment('slotsAvailable');
         $reg->update(['category_id' => (string) $to->getKey(), 'totalAmount' => $newPrice]);
 
         return response()->json([
             'success' => true,
             'message' => 'Kategori diubah',
-            'data' => [
-                'id' => (string) $reg->getKey(),
-                'category' => $this->km($to->distanceKm) . 'K ' . $to->name,
+            'data'    => [
+                'id'          => (string) $reg->getKey(),
+                'category'    => $this->km($to->distanceKm) . 'K ' . $to->name,
                 'totalAmount' => $newPrice,
+            ],
+        ]);
+    }
+
+   // POST /registrations/{id}/qualification
+    public function submitQualification(Request $request, string $id)
+    {
+        $validator = Validator::make($request->all(), [
+            'category_id' => 'required|string',
+            'proof_image' => 'required|file|mimes:jpg,jpeg,png,webp|max:5120',
+            'result_url'  => 'required|url|max:500',
+        ]);
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => $validator->errors()->first(),
+                'errors'  => $validator->errors(),
+            ], 422);
+        }
+
+        $uid = (string) $request->user()->getKey();
+        $reg = Registration::where('_id', $id)->where('user_id', $uid)->first();
+        if (! $reg) {
+            return $this->fail('Pendaftaran tidak ditemukan', 404);
+        }
+
+        $cat = RaceCategory::find($request->input('category_id'));
+        if (! $cat) {
+            return $this->fail('Kategori tidak ditemukan', 404);
+        }
+
+        $path = $request->file('proof_image')->store('qualifications', 'public');
+
+        $qual = Qualification::where('user_id', $uid)
+            ->where('category_id', (string) $cat->getKey())
+            ->first();
+
+        $payload = [
+            'user_id'     => $uid,
+            'event_id'    => (string) $reg->event_id,
+            'category_id' => (string) $cat->getKey(),
+            'requestCode' => $qual?->requestCode ?? ('QUAL-' . now()->format('y') . '-' . strtoupper(Str::random(6))),
+            'raceName'    => 'Upgrade Proof (' . $this->km($cat->distanceKm) . 'K ' . $cat->name . ')',
+            'resultUrl'   => $request->input('result_url'),
+            'proofPath'   => $path,
+            'proofName'   => $request->file('proof_image')->getClientOriginalName(),
+            'status'      => 'pending',
+            'reviewNote'  => null,
+        ];
+
+        if ($qual) {
+            $qual->update($payload);
+        } else {
+            $qual = Qualification::create($payload);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Bukti kualifikasi berhasil dikirim dan menunggu verifikasi admin.',
+            'data'    => [
+                'id'          => (string) $qual->getKey(),
+                'category_id' => (string) $cat->getKey(),
+                'status'      => $qual->status,
             ],
         ]);
     }

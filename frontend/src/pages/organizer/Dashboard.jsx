@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Download,
+  DownloadSimple,
   Mountains,
   Users,
   Wallet,
@@ -10,13 +10,15 @@ import {
   SealWarning,
   SealCheck,
   ArrowRight,
-} from '@phosphor-icons/react'; // Gunakan ikon SVG inline jika belum menginstal @phosphor-icons/react
+} from '@phosphor-icons/react';
 import { getErrorMessage } from '../../api/client';
 import { organizerAPI } from '../../api/organizer';
 import Spinner from '../../components/ui/Spinner';
 import { buttonPrimary } from '../../components/ui/styles';
 import { useEventChoice } from '../../hooks/useEventChoice';
-import { rupiah } from '../../lib/format';
+import { getId } from '../../lib/event';
+import { formatDate, rupiah } from '../../lib/format';
+import { toast } from '../../stores/toastStore';
 
 const STATUS_LABELS = {
   open: 'Registration open',
@@ -48,6 +50,7 @@ export default function Dashboard() {
   const { events, eventId, setEventId, loading: loadingEvents } = useEventChoice();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!eventId) return undefined;
@@ -70,6 +73,81 @@ export default function Dashboard() {
     };
   }, [eventId]);
 
+const handleExport = async () => {
+  if (!eventId || exporting) return;
+  setExporting(true);
+  try {
+    // Ambil seluruh halaman registrations dari endpoint yang sudah aktif
+    const all = [];
+    let page = 1;
+    for (;;) {
+      const res = await organizerAPI.registrations({
+        event_id: eventId,
+        page,
+        limit: 200,
+      });
+      all.push(...(res.data || []));
+      if (!res.meta || page >= res.meta.last_page) break;
+      page += 1;
+    }
+
+    const headers = [
+      'Registration Code',
+      'BIB',
+      'Name',
+      'Email',
+      'Category',
+      'Jersey Size',
+      'Status',
+      'Kit Collected At',
+      'Checked In At',
+    ];
+
+    const escapeCsv = (val) => {
+      const str = val == null ? '' : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const lines = [
+      'sep=,',
+      headers.join(','),
+      ...all.map((r) =>
+        [
+          r.registrationCode,
+          r.bibNumber,
+          r.name,
+          r.email,
+          r.category,
+          r.jerseySize,
+          r.status,
+          r.kitCollectedAt,
+          r.checkedInAt,
+        ]
+          .map(escapeCsv)
+          .join(',')
+      ),
+    ];
+
+    // Tambah BOM (\uFEFF) supaya rapi saat dibuka di Microsoft Excel
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const slug = activeEvent?.slug || eventId;
+    a.download = `race-report-${slug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  } catch (err) {
+    toast.error(getErrorMessage(err, 'Failed to export report.'));
+  } finally {
+    setExporting(false);
+  }
+};
+
   if (loadingEvents) return <Spinner />;
 
   if (events.length === 0) {
@@ -83,12 +161,11 @@ export default function Dashboard() {
     );
   }
 
-  const activeEvent = events.find((e) => String(e.id) === String(eventId)) || events[0];
+  const activeEvent = events.find((e) => String(getId(e)) === String(eventId)) || events[0];
   const eventLocation = [activeEvent?.location?.city, activeEvent?.location?.province]
     .filter(Boolean)
     .join(', ');
 
-  // Kalkulasi turunan yang selaras dengan template Blade
   const filledCount = data ? Math.max(0, (data.quota || 0) - (data.quotaRemaining || 0)) : 0;
   const filledPct = data?.quota ? Math.round((filledCount / data.quota) * 100) : 0;
   const kitsPct = data?.totalRegistrations
@@ -113,13 +190,15 @@ export default function Dashboard() {
         </div>
 
         {activeEvent && (
-          <a
-            href={`/api/organizer/dashboard/export?event_id=${activeEvent.id}`}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#d6d3c9] bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition hover:bg-[#f8f7f2]"
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={handleExport}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#d6d3c9] bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition hover:bg-[#f8f7f2] disabled:opacity-60"
           >
-            <Download className="h-4 w-4" />
-            Export report
-          </a>
+            <DownloadSimple className="h-4 w-4" />
+            {exporting ? 'Exporting...' : 'Export report'}
+          </button>
         )}
       </div>
 
@@ -134,7 +213,7 @@ export default function Dashboard() {
             className="cursor-pointer bg-transparent pr-4 font-semibold text-stone-900 focus:outline-none"
           >
             {events.map((ev) => (
-              <option key={ev.id} value={ev.id}>
+              <option key={getId(ev)} value={getId(ev)}>
                 {ev.name}
               </option>
             ))}
@@ -142,7 +221,12 @@ export default function Dashboard() {
 
           {(activeEvent?.eventDate || eventLocation) && (
             <span className="text-sm text-stone-500">
-              {[activeEvent?.eventDate, eventLocation].filter(Boolean).join(' · ')}
+              {[
+                activeEvent?.eventDate ? formatDate(activeEvent.eventDate) : null,
+                eventLocation,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           )}
         </div>
@@ -249,7 +333,7 @@ export default function Dashboard() {
                   the start line.
                 </p>
                 <Link
-                  to="/organizer/qualifications"
+                  to="/organizer/qualifications?next=1"
                   className="mt-5 inline-flex items-center gap-2 rounded-xl border border-[#d6c299] bg-white/80 px-4 py-2.5 text-sm font-medium text-stone-900 transition hover:bg-white"
                 >
                   <ArrowRight className="h-4 w-4" />
@@ -340,9 +424,7 @@ export default function Dashboard() {
             </div>
 
             <div className="flex items-center justify-between border-t border-[#eceae2] px-7 py-4 text-xs text-stone-500">
-              <span>
-                Showing the {recentRegistrations.length} most recent registrations
-              </span>
+              <span>Showing the {recentRegistrations.length} most recent registrations</span>
               <span>Updates automatically every 30 seconds</span>
             </div>
           </section>

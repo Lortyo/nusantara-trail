@@ -8,6 +8,26 @@ import { formatCountdown, useCountdown } from '../../hooks/useCountdown';
 import { rupiah } from '../../lib/format';
 import { toast } from '../../stores/toastStore';
 
+function formatPaymentMethod(method) {
+  if (!method) return 'Midtrans';
+  const val = String(method).trim();
+  const map = {
+    qris: 'QRIS',
+    gopay: 'GoPay',
+    shopeepay: 'ShopeePay',
+    bank_transfer: 'Bank Transfer (VA)',
+    echannel: 'Mandiri Bill',
+    permata: 'Permata VA',
+    bca_va: 'BCA Virtual Account',
+    bni_va: 'BNI Virtual Account',
+    bri_va: 'BRI Virtual Account',
+    cimb_va: 'CIMB Virtual Account',
+    credit_card: 'Credit Card',
+    cstore: 'Convenience Store',
+  };
+  return map[val.toLowerCase()] || val.toUpperCase();
+}
+
 function Timer({ iso }) {
   const left = useCountdown(iso);
   return left > 0 ? (
@@ -135,6 +155,19 @@ export default function MyEvents() {
   const [error, setError] = useState('');
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [selectedQr, setSelectedQr] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const openDetail = async (item) => {
+    setSelectedDetail(item);
+    try {
+      const res = await registrationsAPI.show(item.id);
+      if (res?.data) {
+        setSelectedDetail((prev) => ({ ...prev, ...res.data }));
+      }
+    } catch {
+
+    }
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -160,30 +193,54 @@ export default function MyEvents() {
 
   if (loading) return <Spinner />;
 
-  const detailStatusLabel =
-    selectedDetail?.status === 'paid' || selectedDetail?.status === 'completed'
-      ? 'CONFIRMED'
-      : String(selectedDetail?.status || 'PENDING').toUpperCase();
+  const isPaidDetail =
+    selectedDetail?.status === 'paid' || selectedDetail?.status === 'completed';
 
-  const isQualified =
+  const detailStatusLabel = isPaidDetail
+    ? 'CONFIRMED'
+    : String(selectedDetail?.status || 'PENDING').toUpperCase();
+  
+  const detailStatusBadgeClass = isPaidDetail
+    ? 'bg-emerald-100 text-emerald-700'
+    : selectedDetail?.status === 'pending'
+    ? 'bg-amber-100 text-amber-700'
+    : 'bg-gray-100 text-gray-600';
+
+  const isQualified = Boolean(
     selectedDetail?.qualified ??
-    (selectedDetail?.status === 'paid' || selectedDetail?.status === 'completed');
+      (selectedDetail?.status === 'paid' || selectedDetail?.status === 'completed')
+  );
 
-  const isKitCollected = Boolean(selectedDetail?.kitCollected ?? selectedDetail?.kit_collected);
+  const isKitCollected = Boolean(
+    selectedDetail?.kitCollected ??
+      selectedDetail?.kit_collected ??
+      selectedDetail?.kitCollectedAt
+  );
+
+  const isCheckedIn = Boolean(
+    selectedDetail?.checkedIn ??
+      selectedDetail?.checked_in ??
+      selectedDetail?.checkedInAt ??
+      selectedDetail?.checked_in_at ??
+      selectedDetail?.ticket?.checkedInAt
+  );
 
   const invoiceNumber =
-    selectedDetail?.invoiceNumber ??
-    selectedDetail?.invoice_number ??
-    (selectedDetail?.registrationCode
-      ? selectedDetail.registrationCode.replace(/^REG-/, 'INV-')
-      : '-');
+      selectedDetail?.invoiceNumber ??
+      selectedDetail?.invoice_number ??
+      (isPaidDetail && selectedDetail?.registrationCode
+        ? selectedDetail.registrationCode.replace(/^(REG|NTS)-/, 'INV-')
+        : '-');
 
-  const paymentMethod =
-    selectedDetail?.paymentMethod ?? selectedDetail?.payment_method ?? 'Bank Transfer';
+  const paymentMethod = isPaidDetail
+      ? formatPaymentMethod(selectedDetail?.paymentMethod ?? selectedDetail?.payment_method)
+      : '-';
 
-  const paymentDate = formatPaymentDate(
-    selectedDetail?.paidAt ?? selectedDetail?.paid_at ?? selectedDetail?.updatedAt
-  );
+  const paymentDate = isPaidDetail
+      ? formatPaymentDate(
+          selectedDetail?.paidAt ?? selectedDetail?.paid_at ?? selectedDetail?.updatedAt
+        )
+      : '-';
 
   const orderItems = Array.isArray(selectedDetail?.items) && selectedDetail.items.length > 0
     ? selectedDetail.items
@@ -291,7 +348,7 @@ export default function MyEvents() {
                     {(r.status === 'paid' || r.status === 'completed') && (
                       <ActionMenu
                         item={r}
-                        onSelectView={(item) => setSelectedDetail(item)}
+                        onSelectView={openDetail}
                         onSelectShowQr={(item) => setSelectedQr(item)}
                       />
                     )}
@@ -314,8 +371,14 @@ export default function MyEvents() {
                       </>
                     )}
 
-                    {status === 'expired' && (
-                      <span className="text-xs text-gray-400 italic">No actions available</span>
+                    {status !== 'paid' && status !== 'completed' && status !== 'pending' && (
+                      <button
+                        type="button"
+                        onClick={() => openDetail(r)}
+                        className="text-xs font-bold text-[#183626] hover:bg-gray-100 px-3 py-1.5 rounded-lg transition"
+                      >
+                        View details
+                      </button>
                     )}
                   </div>
                 </div>
@@ -384,7 +447,9 @@ export default function MyEvents() {
                     <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
                       Status
                     </p>
-                    <span className="inline-block bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2.5 py-0.5 rounded uppercase">
+                    <span
+                      className={`inline-block text-[10px] font-bold px-2.5 py-0.5 rounded uppercase ${detailStatusBadgeClass}`}
+                    >
                       {detailStatusLabel}
                     </span>
                   </div>
@@ -426,6 +491,11 @@ export default function MyEvents() {
                     >
                       {isKitCollected ? 'YES' : 'NO'}
                     </span>
+                    {isCheckedIn && (
+                      <span className="ml-1.5 inline-block bg-emerald-100 text-emerald-700 text-[10px] font-bold px-2.5 py-0.5 rounded uppercase">
+                        CHECKED IN
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

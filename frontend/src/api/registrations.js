@@ -9,4 +9,11 @@ export const registrationsAPI = {
   changeCategory: (id, data) => apiClient.post(`/registrations/${id}/change-category`, data),
   transfer: (id, recipientEmail) =>
     apiClient.post(`/registrations/${id}/transfer`, { recipient_email: recipientEmail }),
+  submitQualification: (id, formData) =>
+    apiClient.post(`/registrations/${id}/qualification`, formData, {
+      transformRequest: [(data, headers) => {
+        delete headers['Content-Type']; // Biarkan browser set boundary multipart/form-data otomatis
+        return data;
+      }],
+    }),
 };

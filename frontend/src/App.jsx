@@ -25,6 +25,7 @@ import EventForm from './pages/organizer/EventForm';
 import OrganizerEvents from './pages/organizer/Events';
 import Participants from './pages/organizer/Participants';
 import OrganizerResults from './pages/organizer/Results';
+import Qualifications from './pages/organizer/Qualifications';
 
 export default function App() {
   const fetchUser = useAuthStore((s) => s.fetchUser);
@@ -79,6 +80,7 @@ export default function App() {
             <Route path="participants" element={<Participants />} />
             <Route path="checkin" element={<Checkin />} />
             <Route path="results" element={<OrganizerResults />} />
+            <Route path="qualifications" element={<Qualifications />} />
           </Route>
         </Route>
 
